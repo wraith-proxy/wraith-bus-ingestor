@@ -58,6 +58,15 @@ REGISTRY_TIMEOUT_S = 2
 PRODUCER_REGISTRY_CONF = {"timeout": REGISTRY_TIMEOUT_S, "max.retries": 0}
 
 
+def quiet_http_logs():
+    """Hold the HTTP client loggers to WARNING: the registry client logs every request at INFO.
+
+    Called once by each entry point (ingest.py, consume.py) after it configures logging.
+    """
+    for name in ("httpx", "httpx2"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 @dataclass(frozen=True)
 class PublishStats:
     """What one publish() call did with its rows.

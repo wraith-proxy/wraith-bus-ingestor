@@ -827,6 +827,18 @@ Environment:
     QUESTDB_URL: QuestDB HTTP base URL, for the dead-letter table (required when enabled).
     STREAM_DLQ_TOPIC, STREAM_DLQ_TABLE: see ingestor/deadletter.py.
 
+<a id="stream.quiet_http_logs"></a>
+
+### quiet\_http\_logs
+
+```python
+def quiet_http_logs()
+```
+
+Hold the HTTP client loggers to WARNING: the registry client logs every request at INFO.
+
+Called once by each entry point (ingest.py, consume.py) after it configures logging.
+
 <a id="stream.PublishStats"></a>
 
 ### PublishStats

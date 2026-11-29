@@ -40,14 +40,12 @@ from confluent_kafka.schema_registry.error import SchemaRegistryError
 from confluent_kafka.serialization import MessageField, SerializationContext
 from positions import to_ilp
 from questdb_http import ensure_table
+from stream import DEFAULT_REGISTRY, DEFAULT_TOPIC, REGISTRY_TIMEOUT_S, quiet_http_logs
 
 log = logging.getLogger("consume")
 
-DEFAULT_REGISTRY = "http://127.0.0.1:18081"
-DEFAULT_TOPIC = "bus-positions"
 DEFAULT_GROUP = "bus-positions-shadow-sink"
 DEFAULT_TABLE = "bus_positions_stream"
-REGISTRY_TIMEOUT_S = 5
 QUESTDB_TIMEOUT_S = 10
 # The DLQ producer gives up on a record after 10 s, inside the dead letters' flush wait, so
 # an undeliverable dead letter is reported (and the batch retried) rather than left queued.
@@ -436,9 +434,7 @@ def main():
         format="%(asctime)s %(levelname)s %(message)s",
         stream=sys.stdout,
     )
-    # The schema registry client logs every HTTP request at INFO.
-    for name in ("httpx", "httpx2"):
-        logging.getLogger(name).setLevel(logging.WARNING)
+    quiet_http_logs()
     stop = threading.Event()
 
     def handle_signal(signum, frame):

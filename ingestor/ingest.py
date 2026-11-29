@@ -27,16 +27,14 @@ import xml.etree.ElementTree as ET
 
 import requests
 from positions import NS, from_activity, to_ilp
-from stream import Publisher
+from stream import Publisher, quiet_http_logs
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
     stream=sys.stdout,
 )
-# The schema registry client logs every HTTP request at INFO.
-for _name in ("httpx", "httpx2"):
-    logging.getLogger(_name).setLevel(logging.WARNING)
+quiet_http_logs()
 
 API_KEY = os.environ["BODS_API_KEY"]
 # Mainland Great Britain. Excludes Northern Ireland (not in BODS anyway),
