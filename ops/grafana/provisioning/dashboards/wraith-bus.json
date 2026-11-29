@@ -882,6 +882,97 @@
         "cellHeight": "sm",
         "footer": { "show": false, "reducer": ["sum"], "countRows": false, "fields": "" }
       }
+    },
+    {
+      "type": "row",
+      "title": "Stream dead letters",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 63 },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "type": "table",
+      "title": "Dead letters by operator, stage and reason (24 h)",
+      "description": "Records the streaming side channel (ADR-0012) set aside because it can never process them, from stream_dead_letters. Stage produce: a Position report that would not serialise to Avro in the ingestor. Stage consume: bytes that would not decode (corrupt_bytes), a schema id the registry never issued (unknown_schema_id), or a value QuestDB refused (sink_rejected). The stream moves on past each one and bus_positions is unaffected; the raw records wait in bus-positions-dlq for a redrive. Empty is the healthy state. Operator and bus id come from the record's key, so a garbled key shows as garbled here.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 64 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "select operator, stage, reason, count() as count from stream_dead_letters where timestamp > dateadd('h', -24, now()) group by operator, stage, reason order by count desc"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": { "type": "auto" },
+            "filterable": true,
+            "inspect": false
+          },
+          "mappings": [],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "text", "value": null }] }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "count" },
+            "properties": [
+              { "id": "displayName", "value": "dead letters" },
+              { "id": "decimals", "value": 0 }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": { "show": false, "reducer": ["sum"], "countRows": false, "fields": "" }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Dead letters per hour",
+      "description": "stream_dead_letters SAMPLE BY 1h over the dashboard's time range, by stage. Any bar at all is worth a look: the stream dead letters alert fires on the first one in a 15-minute window.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 64 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "select timestamp as time, stage, count() as dead_letters from stream_dead_letters where $__timeFilter(timestamp) sample by 1h"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 80,
+            "gradientMode": "none",
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisLabel": "dead letters",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "scaleDistribution": { "type": "linear" },
+            "stacking": { "mode": "normal", "group": "A" },
+            "hideFrom": { "legend": false, "tooltip": false, "viz": false }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": [] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
     }
   ]
 }
