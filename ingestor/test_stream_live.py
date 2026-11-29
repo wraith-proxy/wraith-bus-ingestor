@@ -6,7 +6,9 @@ answer or the `stream` extra is not installed.
 """
 
 import logging
+import socket
 import threading
+import time
 
 import pytest
 
@@ -131,12 +133,27 @@ def test_without_kafka_bootstrap_the_publisher_is_a_logged_no_op(caplog):
     assert any("disabled" in r.getMessage() for r in caplog.records)
 
 
-def test_unreachable_registry_drops_the_batch_without_raising(names, caplog):
-    publisher = Publisher.from_env(dict(names.env, SCHEMA_REGISTRY_URL=CLOSED_PORT))
+@pytest.fixture
+def silent_registry():
+    """A registry URL whose port accepts connections and never answers (a hung registry)."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(16)
+        yield f"http://127.0.0.1:{sock.getsockname()[1]}"
+
+
+@pytest.mark.parametrize("registry", ["closed", "silent"])
+def test_unreachable_registry_drops_the_batch_without_raising(names, caplog, registry, request):
+    url = CLOSED_PORT if registry == "closed" else request.getfixturevalue("silent_registry")
+    publisher = Publisher.from_env(dict(names.env, SCHEMA_REGISTRY_URL=url))
     caplog.set_level(logging.WARNING, logger="stream")
 
+    started = time.monotonic()
     stats = publisher.publish([ROW, ROW, ROW])
+    elapsed = time.monotonic() - started
 
+    # The poll loop waits for this call: one bounded registry attempt, no retries.
+    assert elapsed < 3.0, f"publish took {elapsed:.1f}s against a {registry} registry"
     assert (stats.queued, stats.invalid, stats.dropped) == (0, 0, 3)
     ours = [r for r in caplog.records if r.name == "stream"]
     assert len(ours) == 1, "one aggregated line per cycle, never one per record"

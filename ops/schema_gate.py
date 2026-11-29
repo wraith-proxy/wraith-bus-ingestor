@@ -6,17 +6,19 @@ here, in this order:
 1. the schema file must still match the contract it is generated from
    (`contracts/avsc.py check`); a drifted file is refused before any registry call;
 2. the subject is set to BACKWARD, so a consumer on the new schema can read every
-   record already on the topic;
+   record already on the topic; `--check-only` writes nothing, so it instead reads the
+   subject's level and refuses one that is not BACKWARD (a registering run sets it);
 3. when the subject already has versions, the registry checks the new schema against
    the latest one; an incompatible schema is refused and nothing is registered;
 4. unless `--check-only`, the schema is registered (an identical one is a no-op that
    returns the existing version).
 
     python3 ops/schema_gate.py                # check, then register
-    python3 ops/schema_gate.py --check-only   # check, register nothing
+    python3 ops/schema_gate.py --check-only   # check, write nothing to the registry
 
-Exit codes: 0 compatible (and registered), 1 incompatible, 2 schema drifted from its
-contract, 3 registry unreachable or erroring.
+Exit codes: 0 compatible (and registered), 1 incompatible (or, with --check-only, the
+subject not BACKWARD), 2 schema drifted from its contract, 3 registry unreachable or
+erroring.
 """
 
 import argparse
@@ -77,6 +79,13 @@ def _ok(r):
     return r.json()
 
 
+def _subject_level(base, subject):
+    r = _call("GET", f"{base}/config/{subject}")
+    if r.status_code == 404:  # no level of its own (yet): not one the gate has set
+        return None
+    return _ok(r)["compatibilityLevel"]
+
+
 def _has_versions(base, subject):
     r = _call("GET", f"{base}/subjects/{subject}/versions")
     if r.status_code == 404:  # no such subject yet: its first schema has nothing to break
@@ -94,7 +103,8 @@ def gate(registry_url, subject, schema_str, *, register=True):
         registry_url: Base URL of the schema registry.
         subject: Registry subject, e.g. "bus-positions-value".
         schema_str: The Avro schema as JSON text.
-        register: False to check without registering.
+        register: False to check only: nothing is written to the registry, and a subject
+            whose own level is not BACKWARD is refused instead of set.
 
     Returns:
         The gate's decision. Nothing is registered when it is incompatible.
@@ -105,7 +115,19 @@ def gate(registry_url, subject, schema_str, *, register=True):
     """
     base = registry_url.rstrip("/")
     body = {"schema": schema_str, "schemaType": "AVRO"}
-    _ok(_call("PUT", f"{base}/config/{subject}", {"compatibility": COMPATIBILITY}))
+    if register:
+        _ok(_call("PUT", f"{base}/config/{subject}", {"compatibility": COMPATIBILITY}))
+    else:
+        level = _subject_level(base, subject)
+        if level != COMPATIBILITY:
+            return GateResult(
+                False,
+                None,
+                [
+                    f"{subject} compatibility is {level or 'not set'}, want {COMPATIBILITY} "
+                    "(a registering run sets it)"
+                ],
+            )
 
     if _has_versions(base, subject):
         url = f"{base}/compatibility/subjects/{subject}/versions/latest?verbose=true"
@@ -129,11 +151,11 @@ def main(argv):
         argv: Command-line arguments, without the program name.
 
     Returns:
-        Process exit code: 0 compatible, 1 incompatible, 2 drifted from the contract,
-        3 registry unreachable or erroring.
+        Process exit code: 0 compatible, 1 incompatible (or, check-only, the subject not
+        BACKWARD), 2 drifted from the contract, 3 registry unreachable or erroring.
     """
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--check-only", action="store_true", help="check, register nothing")
+    ap.add_argument("--check-only", action="store_true", help="check, write nothing")
     ap.add_argument("--registry", default=os.environ.get("SCHEMA_REGISTRY_URL", DEFAULT_REGISTRY))
     ap.add_argument("--subject", default=DEFAULT_SUBJECT)
     ap.add_argument("--schema", type=Path, default=DEFAULT_SCHEMA)
@@ -156,7 +178,7 @@ def main(argv):
     for message in result.messages:
         print(message)
     if not result.compatible:
-        print(f"incompatible with {args.subject} ({COMPATIBILITY}); nothing registered")
+        print(f"refused for {args.subject}; nothing registered")
         return 1
     return 0
 

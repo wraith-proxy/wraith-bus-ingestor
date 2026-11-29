@@ -9,9 +9,12 @@ The cluster-config cases run the script against a fake ``docker`` on PATH: the c
 "runs" and is "healthy", but ``rpk cluster config`` misbehaves as each case says.
 """
 
+import json
 import os
 import subprocess
+import threading
 import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -42,6 +45,51 @@ esac
 """
 
 
+class RecordingRegistry:
+    """A schema registry stand-in where bus-positions-value is set up: BACKWARD, one version,
+    any schema compatible. It records every request, so a test can see what was written."""
+
+    SUBJECT = "bus-positions-value"
+
+    def __init__(self):
+        self.requests = []
+        fake = self
+        answers = {
+            ("GET", f"/config/{self.SUBJECT}"): {"compatibilityLevel": "BACKWARD"},
+            ("GET", f"/subjects/{self.SUBJECT}/versions"): [1],
+            ("POST", f"/compatibility/subjects/{self.SUBJECT}/versions/latest"): {
+                "is_compatible": True
+            },
+            ("GET", "/subjects"): [self.SUBJECT],
+        }
+
+        class Handler(BaseHTTPRequestHandler):
+            def _answer(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(length)
+                path = self.path.split("?")[0]
+                fake.requests.append((self.command, path))
+                body = json.dumps(answers.get((self.command, path), {})).encode()
+                self.send_response(200 if (self.command, path) in answers else 500)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_POST = do_PUT = do_DELETE = _answer
+
+            def log_message(self, *args):
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self._server.shutdown()
+        self._server.server_close()
+
+
 def _run(tmp_path, *args, **extra_env):
     env = dict(os.environ, LOG_ROOT=str(tmp_path), WAIT_SECONDS="2", **extra_env)
     return subprocess.run(
@@ -55,13 +103,13 @@ def _with_fake_docker(tmp_path, *args, **extra_env):
     docker = bin_dir / "docker"
     docker.write_text(FAKE_DOCKER)
     docker.chmod(0o755)
+    # By default a closed port: the registry stages fail fast instead of waiting on a timeout.
+    extra_env.setdefault("SCHEMA_REGISTRY_URL", "http://127.0.0.1:9")
     return _run(
         tmp_path,
         *args,
         PATH=f"{bin_dir}:{os.environ['PATH']}",
         REDPANDA_CONTAINER="fake-redpanda",
-        # A closed port: the registry stages fail fast instead of waiting on a timeout.
-        SCHEMA_REGISTRY_URL="http://127.0.0.1:9",
         **extra_env,
     )
 
@@ -103,6 +151,25 @@ def test_check_reports_cluster_drift_without_setting_anything(tmp_path):
     assert "enable_consumer_group_metrics" not in " ".join(_fail_lines(out)), out
     assert "WARN enable_consumer_group_metrics=group,partition" in out, out
     assert "a real run sets group,partition,consumer_lag" in out, out
+
+
+def test_check_runs_the_gate_without_writing_to_the_registry(tmp_path):
+    registry = RecordingRegistry()
+    try:
+        r = _with_fake_docker(tmp_path, "--check", SCHEMA_REGISTRY_URL=registry.url)
+    finally:
+        registry.close()
+
+    out = r.stdout + r.stderr
+    assert any(" OK " in line and "gate passed" in line for line in out.splitlines()), out
+    reads = {("GET", f"/config/{RecordingRegistry.SUBJECT}"), ("GET", "/subjects")}
+    assert reads <= set(registry.requests), registry.requests
+    writes = [
+        (method, path)
+        for method, path in registry.requests
+        if method in ("PUT", "DELETE") or (method == "POST" and "/compatibility/" not in path)
+    ]
+    assert writes == [], "--check must write nothing to the registry"
 
 
 def test_unknown_argument_is_a_usage_error(tmp_path):

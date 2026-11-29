@@ -14,6 +14,7 @@
 #   3. topics                  create if missing, else `rpk topic alter-config` to the values below
 #   4. topic configs           read back and compared, key by key
 #   5. register gate           ops/schema_gate.py: drift check, BACKWARD, compatibility, register
+#                              (--check: ops/schema_gate.py --check-only, which writes nothing)
 #   6. registry                subjects listed, the subject's compatibility printed
 #
 # Container name: $REDPANDA_CONTAINER, else that ONE variable read from the repo's .env
@@ -163,21 +164,18 @@ done
 
 # ---- 5. register gate -------------------------------------------------------
 major "5. Register gate ($SUBJECT)"
-if [[ $CHECK -eq 1 ]]; then
-  # The gate sets BACKWARD on the subject even with --check-only, so the preflight stops at
-  # the drift check and leaves the registry untouched.
-  "$PY" "$REPO/contracts/avsc.py" check && good "schema in sync with its contract" \
-    || bad "schema drifted from contract, run python3 contracts/avsc.py run"
-else
-  "$PY" "$REPO/ops/schema_gate.py" --registry "$REGISTRY" --subject "$SUBJECT"
-  rc=$?
-  case $rc in
-    0) good "gate passed" ;;
-    1) bad "gate: schema incompatible with $SUBJECT, nothing registered" ;;
-    2) bad "gate: schema drifted from contract, run python3 contracts/avsc.py run" ;;
-    *) bad "gate: registry error (exit $rc)" ;;
-  esac
-fi
+# --check runs the gate check-only: it writes nothing to the registry, and refuses a subject
+# that is not BACKWARD yet (a real run sets it).
+GATE_ARGS=(--registry "$REGISTRY" --subject "$SUBJECT")
+[[ $CHECK -eq 1 ]] && GATE_ARGS+=(--check-only)
+"$PY" "$REPO/ops/schema_gate.py" "${GATE_ARGS[@]}"
+rc=$?
+case $rc in
+  0) good "gate passed" ;;
+  1) bad "gate: refused for $SUBJECT (incompatible, or not BACKWARD), nothing registered" ;;
+  2) bad "gate: schema drifted from contract, run python3 contracts/avsc.py run" ;;
+  *) bad "gate: registry error (exit $rc)" ;;
+esac
 
 # ---- 6. registry ------------------------------------------------------------
 major "6. Registry"

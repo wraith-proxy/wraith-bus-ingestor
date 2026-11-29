@@ -100,8 +100,6 @@ def ensure_table()
 
 Create the table if it does not exist, and hold it to its TTL.
 
-The ALTER is idempotent and covers a table created before the TTL was in the DDL.
-
 **Raises**:
 
 - `requests.RequestException` - QuestDB refused the DDL or could not be reached.
@@ -272,10 +270,14 @@ to two places:
   (`__connect.errors.*`), kept for a later redrive;
 - a row in the QuestDB table stream_dead_letters, for the Grafana panel and the alert.
 
-How hard it tries depends on the stage. At the produce stage the ingestor's hot path comes
-first: writing is best effort, never raises and never waits for the broker. At the consume
-stage the offset is committed past a dead letter only once it is durably recorded, so a
-failure to record raises and the consumer retries the batch.
+How hard it tries depends on the stage. At the produce stage the ingestor's poll loop is
+waiting: writing is best effort, never raises and never waits for the broker, the table is
+created once per process, and each QuestDB call gives up after 2 s, so a dead letter costs
+a poll a few seconds at worst. At the consume stage the offset is committed past a dead
+letter only once it is durably recorded, so a failure to record raises and the consumer
+retries the batch. That makes dead letters at least once on the DLQ topic: a transient
+table failure after the topic flush retries the batch, so the topic can carry duplicates;
+the table side is a plain append.
 
 Environment (read by DeadLetters.from_env):
     STREAM_DLQ_TOPIC: DLQ topic (default bus-positions-dlq).
@@ -437,7 +439,7 @@ Build the dead letters the environment describes.
 
 **Returns**:
 
-  A DeadLetters; its table is created on first use, or by ensure_table().
+  A DeadLetters; its table is created by ensure_table() or on first use.
 
 <a id="deadletter.DeadLetters.ensure_table"></a>
 
@@ -447,9 +449,10 @@ Build the dead letters the environment describes.
 def ensure_table()
 ```
 
-Create the dead-letter table if missing, and hold it to its TTL.
+Create the dead-letter table if missing, and hold it to its TTL; once per process.
 
-The ALTER is idempotent and covers a table created before the TTL was in the DDL.
+Only a success is remembered: after a failure the next call (or dead letter) tries
+again.
 
 **Raises**:
 
@@ -465,9 +468,9 @@ def record(letters)
 
 Write dead letters to the DLQ topic and the dead-letter table.
 
-Produce stage: best effort; never raises, never waits for the broker, and a failure
-is logged. Consume stage: returns only once the broker has confirmed every DLQ
-record and QuestDB has accepted the rows.
+Produce stage: best effort; never raises, never waits for the broker, waits at most
+2 s per QuestDB call, and a failure is logged. Consume stage: returns only once the
+broker has confirmed every DLQ record and QuestDB has accepted the rows.
 
 **Arguments**:
 
@@ -490,9 +493,11 @@ bus_positions; it must never read back from, alter or delete anything in
 QuestDB, and it must never log the BODS API key.
 
 After each QuestDB post the same rows are handed to the stream publisher
-(ingestor/stream.py, ADR-0012), which never raises or blocks, and is a no-op
-when KAFKA_BOOTSTRAP is unset. A row the stream cannot serialise becomes a
-produce-stage dead letter (ingestor/deadletter.py); the direct write is unaffected.
+(ingestor/stream.py, ADR-0012), so publishing can never fail or reorder the
+QuestDB write; in the worst case (registry or QuestDB hung) it adds a few
+seconds to a poll. It is a no-op when KAFKA_BOOTSTRAP is unset. A row the
+stream cannot serialise becomes a produce-stage dead letter
+(ingestor/deadletter.py); the direct write is unaffected.
 
 Environment:
     BODS_API_KEY: BODS API key (required).
@@ -516,7 +521,8 @@ failure that should count toward the backoff in main().
 **Arguments**:
 
 - `publisher` - Stream publisher (stream.Publisher), handed the rows only
-  after the QuestDB post, so it can never delay that write.
+  after the QuestDB post, so it can never fail or reorder that write
+  (at worst it adds a few seconds to the poll).
   
 
 **Returns**:
@@ -542,7 +548,9 @@ Position reports: one SIRI VehicleActivity as a row, and a row as one ILP line.
 A row is a plain dict holding exactly what lands in the bus_positions columns, with None for
 an absent value. Both writers use it: the ingestor's direct write to bus_positions and the
 stream consumer's write to the shadow table (ADR-0012), so the two can only differ in the
-table name and the timestamp. Pure: no environment reads, no I/O.
+table name and the timestamp. The stream's record key and every ILP line the ingestor
+image writes (dead letters included) are built here too, so there is one escaping rule set.
+Pure: no environment reads, no I/O.
 
 <a id="positions.clean"></a>
 
@@ -668,6 +676,36 @@ One Position report row per VehicleActivity.
 - `TypeError` - Latitude or longitude is missing or has no text.
 - `ValueError` - Latitude or longitude is not a number.
 
+<a id="positions.ilp_line"></a>
+
+### ilp\_line
+
+```python
+def ilp_line(table, tags, fields, ts_ns=None)
+```
+
+One ILP line from its parts; a None value leaves its tag or field out.
+
+**Arguments**:
+
+- `table` - The measurement (table) to write to.
+- `tags` - (name, value) pairs, written as given: each value must already be safe as an
+  ILP tag (clean or esc_tag).
+- `fields` - (name, value) pairs, written by type: a str quoted (esc_str), an int with
+  ILP's integer suffix, a float as Python prints it.
+- `ts_ns` - Designated timestamp in nanoseconds, or None to let QuestDB stamp the row
+  with its receive time.
+  
+
+**Returns**:
+
+  The ILP line, without a trailing newline.
+  
+
+**Raises**:
+
+- `TypeError` - A field value is none of str, int or float.
+
 <a id="positions.to_ilp"></a>
 
 ### to\_ilp
@@ -690,16 +728,94 @@ One ILP line for a row.
 
   The ILP line, without a trailing newline.
 
+<a id="positions.record_key"></a>
+
+### record\_key
+
+```python
+def record_key(row)
+```
+
+The stream's record key for a row: operator and bus id (bus ids repeat across operators).
+
+**Arguments**:
+
+- `row` - A Position report row.
+  
+
+**Returns**:
+
+  "operator:bus_id", the operator empty when unknown.
+
+<a id="positions.parse_record_key"></a>
+
+### parse\_record\_key
+
+```python
+def parse_record_key(key)
+```
+
+Operator and bus id back from a record key's bytes, whatever those bytes are.
+
+**Arguments**:
+
+- `key` - The key as consumed, or None. Not necessarily one record_key made: a garbage
+  record's key is arbitrary bytes.
+  
+
+**Returns**:
+
+  (operator, bus_id), each None when absent or empty.
+
+<a id="questdb_http"></a>
+
+## questdb\_http
+
+QuestDB's HTTP API as the stream's writers use it: tables declared up front, with a TTL.
+
+Both stream tables (the shadow table in consume.py, the dead-letter table in deadletter.py)
+are pre-created rather than left to ILP auto-create, which would infer other column types,
+skip dedup and set no TTL. The archiver only moves bus_positions, so a TTL is what bounds
+these tables on the SSD.
+
+<a id="questdb_http.ensure_table"></a>
+
+### ensure\_table
+
+```python
+def ensure_table(url, ddl, table, ttl, timeout_s)
+```
+
+Create a table if missing, and hold it to its TTL.
+
+The ALTER is idempotent and covers a table created before its DDL carried the TTL.
+
+**Arguments**:
+
+- `url` - QuestDB HTTP base URL, without a trailing slash.
+- `ddl` - The table's idempotent CREATE TABLE IF NOT EXISTS statement.
+- `table` - Table name.
+- `ttl` - TTL as QuestDB takes it, e.g. "3 DAYS".
+- `timeout_s` - Seconds per request.
+  
+
+**Raises**:
+
+- `requests.RequestException` - QuestDB refused the DDL or could not be reached.
+
 <a id="stream"></a>
 
 ## stream
 
 Publish Position reports to the stream, beside the ingestor's direct QuestDB write.
 
-The streaming side channel (ADR-0012) is additive: bus_positions stays the system of record,
-so nothing here may slow or break that write. Publishing happens after the QuestDB post,
-never raises, never blocks on the broker (records are queued in librdkafka and delivered in
-the background) and, when KAFKA_BOOTSTRAP is unset, does nothing at all.
+The streaming side channel (ADR-0012) is additive: bus_positions stays the system of record.
+Publishing happens after the QuestDB post, so it can never fail or reorder that write. It
+never raises and never waits for the broker (records are queued in librdkafka and delivered
+in the background). Its only waits are bounded: the schema registry (one 2 s attempt, until
+the schema is cached) and best-effort produce-stage dead letters (2 s per QuestDB call), so
+in the worst case it adds a few seconds to a poll. When KAFKA_BOOTSTRAP is unset it does
+nothing at all.
 
 Records are Avro, serialised against the schema already registered for the topic's subject
 (ops/schema_gate.py registers it; this client never does), keyed by operator and bus id.
@@ -712,6 +828,18 @@ Environment:
     STREAM_TOPIC: Topic to publish to (default bus-positions).
     QUESTDB_URL: QuestDB HTTP base URL, for the dead-letter table (required when enabled).
     STREAM_DLQ_TOPIC, STREAM_DLQ_TABLE: see ingestor/deadletter.py.
+
+<a id="stream.quiet_http_logs"></a>
+
+### quiet\_http\_logs
+
+```python
+def quiet_http_logs()
+```
+
+Hold the HTTP client loggers to WARNING: the registry client logs every request at INFO.
+
+Called once by each entry point (ingest.py, consume.py) after it configures logging.
 
 <a id="stream.PublishStats"></a>
 
@@ -761,7 +889,7 @@ Wrap a producer and a value serialiser, or neither for a disabled publisher.
 **Arguments**:
 
 - `producer` - A confluent_kafka Producer, or None to disable publishing.
-- `serialise` - Value serialiser, called as serialise(row, SerializationContext).
+- `serialise` - Value serialiser for the topic, called as serialise(row) -> bytes.
 - `topic` - Topic to publish to.
 - `dead_letters` - Produce-stage deadletter.DeadLetters (required with a producer).
 
@@ -806,6 +934,7 @@ def publish(rows)
 
 Queue one record per row; never raises, never waits for delivery.
 
+A hung registry or QuestDB costs at most a few seconds (see the module docstring).
 Problems are logged as one line per call with counts, never one line per record.
 
 **Arguments**:

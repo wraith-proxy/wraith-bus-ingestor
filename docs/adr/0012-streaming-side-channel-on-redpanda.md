@@ -102,6 +102,9 @@ is Apache-2.0 and the bundled librdkafka BSD-2-Clause (#88).
 - The shadow table and the live table use different timestamps (record time
   against receive time), so any comparison between them must allow for that
   and is not an exact row match.
+- Dead letters are at least once on the DLQ topic: if the table write fails after the
+  topic has confirmed the batch's dead letters, the batch is retried and the topic can
+  carry duplicates; the dead-letter table is a plain append.
 - Single partition, no replication, no TLS or SASL: these do not fit one home
   server, so partitioning, rebalancing and broker security are not practised
   here.

@@ -39,14 +39,13 @@ from confluent_kafka.schema_registry.avro import AvroDeserializer
 from confluent_kafka.schema_registry.error import SchemaRegistryError
 from confluent_kafka.serialization import MessageField, SerializationContext
 from positions import to_ilp
+from questdb_http import ensure_table
+from stream import DEFAULT_REGISTRY, DEFAULT_TOPIC, REGISTRY_TIMEOUT_S, quiet_http_logs
 
 log = logging.getLogger("consume")
 
-DEFAULT_REGISTRY = "http://127.0.0.1:18081"
-DEFAULT_TOPIC = "bus-positions"
 DEFAULT_GROUP = "bus-positions-shadow-sink"
 DEFAULT_TABLE = "bus_positions_stream"
-REGISTRY_TIMEOUT_S = 5
 QUESTDB_TIMEOUT_S = 10
 # The DLQ producer gives up on a record after 10 s, inside the dead letters' flush wait, so
 # an undeliverable dead letter is reported (and the batch retried) rather than left queued.
@@ -102,6 +101,9 @@ def shadow_ddl(table):
 
 # classify() verdict: not the record's fault, so retry the same batch and commit nothing.
 TRANSIENT = "transient"
+# The registry's error code for "schema (by id) not found": the only registry answer that is
+# the record's fault. Every other registry error, other 404s included, is ours.
+SCHEMA_NOT_FOUND = 40403
 
 
 def classify(exc):
@@ -132,7 +134,7 @@ def classify(exc):
         status = exc.response.status_code if exc.response is not None else None
         return deadletter.SINK_REJECTED if status == 400 else TRANSIENT
     if isinstance(exc, SchemaRegistryError):
-        return deadletter.UNKNOWN_SCHEMA_ID if exc.http_status_code == 404 else TRANSIENT
+        return deadletter.UNKNOWN_SCHEMA_ID if exc.error_code == SCHEMA_NOT_FOUND else TRANSIENT
     if isinstance(exc, requests.RequestException):
         return TRANSIENT
     # Decoding is a function of the bytes alone once the registry has answered: whatever
@@ -163,16 +165,10 @@ class QuestSink:
     def ensure_table(self):
         """Create the table if it does not exist, and hold it to its TTL.
 
-        The ALTER is idempotent and covers a table created before the TTL was in the DDL.
-
         Raises:
             requests.RequestException: QuestDB refused the DDL or could not be reached.
         """
-        for query in (shadow_ddl(self.table), f"ALTER TABLE {self.table} SET TTL {SHADOW_TTL};"):
-            r = requests.get(
-                f"{self.url}/exec", params={"query": query}, timeout=QUESTDB_TIMEOUT_S
-            )
-            r.raise_for_status()
+        ensure_table(self.url, shadow_ddl(self.table), self.table, SHADOW_TTL, QUESTDB_TIMEOUT_S)
 
     def write(self, rows):
         """Write rows in one ILP request, each stamped with its own record time.
@@ -438,9 +434,7 @@ def main():
         format="%(asctime)s %(levelname)s %(message)s",
         stream=sys.stdout,
     )
-    # The schema registry client logs every HTTP request at INFO.
-    for name in ("httpx", "httpx2"):
-        logging.getLogger(name).setLevel(logging.WARNING)
+    quiet_http_logs()
     stop = threading.Event()
 
     def handle_signal(signum, frame):

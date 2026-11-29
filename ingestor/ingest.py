@@ -5,9 +5,11 @@ bus_positions; it must never read back from, alter or delete anything in
 QuestDB, and it must never log the BODS API key.
 
 After each QuestDB post the same rows are handed to the stream publisher
-(ingestor/stream.py, ADR-0012), which never raises or blocks, and is a no-op
-when KAFKA_BOOTSTRAP is unset. A row the stream cannot serialise becomes a
-produce-stage dead letter (ingestor/deadletter.py); the direct write is unaffected.
+(ingestor/stream.py, ADR-0012), so publishing can never fail or reorder the
+QuestDB write; in the worst case (registry or QuestDB hung) it adds a few
+seconds to a poll. It is a no-op when KAFKA_BOOTSTRAP is unset. A row the
+stream cannot serialise becomes a produce-stage dead letter
+(ingestor/deadletter.py); the direct write is unaffected.
 
 Environment:
     BODS_API_KEY: BODS API key (required).
@@ -25,16 +27,14 @@ import xml.etree.ElementTree as ET
 
 import requests
 from positions import NS, from_activity, to_ilp
-from stream import Publisher
+from stream import Publisher, quiet_http_logs
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
     stream=sys.stdout,
 )
-# The schema registry client logs every HTTP request at INFO.
-for _name in ("httpx", "httpx2"):
-    logging.getLogger(_name).setLevel(logging.WARNING)
+quiet_http_logs()
 
 API_KEY = os.environ["BODS_API_KEY"]
 # Mainland Great Britain. Excludes Northern Ireland (not in BODS anyway),
@@ -44,7 +44,10 @@ API_KEY = os.environ["BODS_API_KEY"]
 # south coast -- still sneaks in; measured at 129 vehicles out of 24,536
 # GB-wide, i.e. all the excluded islands combined cost 0.5% of the feed).
 BBOX = "-6.3,49.9,1.8,58.75"
-AVL_URL = f"https://data.bus-data.dft.gov.uk/api/v1/datafeed/?api_key={API_KEY}&boundingBox={BBOX}"
+AVL_URL = (
+    "https://data.bus-data.dft.gov.uk/api/v1/datafeed/"
+    f"?api_key={API_KEY}&boundingBox={BBOX}"
+)
 # ILP over HTTP lives on the REST port (/write); 9009 is the raw TCP socket
 QUESTDB_ILP_URL = os.environ["QUESTDB_URL"] + "/write"
 
@@ -57,7 +60,8 @@ def ingest(publisher):
 
     Args:
         publisher: Stream publisher (stream.Publisher), handed the rows only
-            after the QuestDB post, so it can never delay that write.
+            after the QuestDB post, so it can never fail or reorder that write
+            (at worst it adds a few seconds to the poll).
 
     Returns:
         True when the poll succeeded, False when it failed.
@@ -123,7 +127,7 @@ def main():
             interval = POLL_S
         else:
             consecutive_failures += 1
-            interval = min(POLL_S * (2**consecutive_failures), MAX_BACKOFF_S)
+            interval = min(POLL_S * (2 ** consecutive_failures), MAX_BACKOFF_S)
         # Event.wait (not time.sleep) so a signal during the wait returns
         # immediately instead of only being noticed on the next wake.
         stop.wait(interval)

@@ -9,10 +9,14 @@ to two places:
   (`__connect.errors.*`), kept for a later redrive;
 - a row in the QuestDB table stream_dead_letters, for the Grafana panel and the alert.
 
-How hard it tries depends on the stage. At the produce stage the ingestor's hot path comes
-first: writing is best effort, never raises and never waits for the broker. At the consume
-stage the offset is committed past a dead letter only once it is durably recorded, so a
-failure to record raises and the consumer retries the batch.
+How hard it tries depends on the stage. At the produce stage the ingestor's poll loop is
+waiting: writing is best effort, never raises and never waits for the broker, the table is
+created once per process, and each QuestDB call gives up after 2 s, so a dead letter costs
+a poll a few seconds at worst. At the consume stage the offset is committed past a dead
+letter only once it is durably recorded, so a failure to record raises and the consumer
+retries the batch. That makes dead letters at least once on the DLQ topic: a transient
+table failure after the topic flush retries the batch, so the topic can carry duplicates;
+the table side is a plain append.
 
 Environment (read by DeadLetters.from_env):
     STREAM_DLQ_TOPIC: DLQ topic (default bus-positions-dlq).
@@ -27,6 +31,8 @@ import re
 from dataclasses import dataclass
 
 import requests
+from positions import esc_tag, ilp_line, parse_record_key, record_key
+from questdb_http import ensure_table
 
 log = logging.getLogger("deadletter")
 
@@ -45,7 +51,8 @@ DEFAULT_TABLE = "stream_dead_letters"
 # days, the same as the DLQ topic's retention.
 TTL = "30 DAYS"
 DETAIL_MAX = 500
-QUESTDB_TIMEOUT_S = 5
+# Seconds per QuestDB request. Short at the produce stage, where the poll loop waits.
+QUESTDB_TIMEOUT_S = {PRODUCE: 2, CONSUME: 5}
 # Consume stage: how long to wait for the broker to confirm the DLQ records.
 FLUSH_TIMEOUT_S = 10.0
 
@@ -126,14 +133,13 @@ class DeadLetter:
         Returns:
             The DeadLetter, its value the row as UTF-8 JSON.
         """
-        operator, bus_id = row.get("operator"), row.get("bus_id")
         return cls(
             reason,
             error,
             json.dumps(row, default=str).encode(),
-            f"{operator or ''}:{bus_id}".encode(),
-            operator,
-            bus_id,
+            record_key(row).encode(),
+            row["operator"],
+            row["bus_id"],
             topic,
         )
 
@@ -150,10 +156,7 @@ class DeadLetter:
             The DeadLetter, its value the original bytes.
         """
         key = msg.key()
-        operator = bus_id = None
-        if key:
-            op, _, bus = key.decode("utf-8", "replace").partition(":")
-            operator, bus_id = op or None, bus or None
+        operator, bus_id = parse_record_key(key)
         return cls(
             reason,
             error,
@@ -175,14 +178,20 @@ def _detail(error):
     return text[:DETAIL_MAX]
 
 
+# Free text from outside (a garbage record's key, an exception message) is made safe here,
+# before the line is built with positions' shared escaping: a newline would end the ILP row
+# early, and a backslash in a tag would escape the separator after it. QuestDB would refuse
+# the whole write, and at the consume stage that would jam the stream.
+
+
 def _symbol(value):
-    """An ILP tag value: no whitespace, separators, quotes or escapes; bounded length."""
-    return re.sub(r'[\s,="\\]', "_", str(value))[:100] if value else None
+    """A tag value from outside text: one word, bounded length, None when empty."""
+    return esc_tag(re.sub(r"[\s\\]", " ", str(value)))[:100] if value else None
 
 
-def _string(value):
-    """An ILP string field value: one line, quotes and backslashes escaped."""
-    return re.sub(r"[\r\n]", " ", value).replace("\\", "\\\\").replace('"', '\\"')
+def _one_line(text):
+    """A string field value from outside text: one line."""
+    return re.sub(r"[\r\n]", " ", text)
 
 
 class DeadLetters:
@@ -216,6 +225,7 @@ class DeadLetters:
         self._producer = producer
         self._url = questdb_url.rstrip("/")
         self._flush_timeout_s = flush_timeout_s
+        self._timeout_s = QUESTDB_TIMEOUT_S[stage]
         self._table_ready = False
         self._undelivered = 0
 
@@ -229,7 +239,7 @@ class DeadLetters:
             environ: Mapping to read instead of os.environ (tests).
 
         Returns:
-            A DeadLetters; its table is created on first use, or by ensure_table().
+            A DeadLetters; its table is created by ensure_table() or on first use.
         """
         env = os.environ if environ is None else environ
         return cls(
@@ -241,26 +251,25 @@ class DeadLetters:
         )
 
     def ensure_table(self):
-        """Create the dead-letter table if missing, and hold it to its TTL.
+        """Create the dead-letter table if missing, and hold it to its TTL; once per process.
 
-        The ALTER is idempotent and covers a table created before the TTL was in the DDL.
+        Only a success is remembered: after a failure the next call (or dead letter) tries
+        again.
 
         Raises:
             requests.RequestException: QuestDB refused the DDL or could not be reached.
         """
-        for query in (dead_letter_ddl(self.table), f"ALTER TABLE {self.table} SET TTL {TTL};"):
-            r = requests.get(
-                f"{self._url}/exec", params={"query": query}, timeout=QUESTDB_TIMEOUT_S
-            )
-            r.raise_for_status()
+        if self._table_ready:
+            return
+        ensure_table(self._url, dead_letter_ddl(self.table), self.table, TTL, self._timeout_s)
         self._table_ready = True
 
     def record(self, letters):
         """Write dead letters to the DLQ topic and the dead-letter table.
 
-        Produce stage: best effort; never raises, never waits for the broker, and a failure
-        is logged. Consume stage: returns only once the broker has confirmed every DLQ
-        record and QuestDB has accepted the rows.
+        Produce stage: best effort; never raises, never waits for the broker, waits at most
+        2 s per QuestDB call, and a failure is logged. Consume stage: returns only once the
+        broker has confirmed every DLQ record and QuestDB has accepted the rows.
 
         Args:
             letters: DeadLetters to record.
@@ -303,10 +312,9 @@ class DeadLetters:
                 )
         else:
             self._producer.poll(0)
-        if not self._table_ready:
-            self.ensure_table()
+        self.ensure_table()
         body = "".join(self._ilp(letter) + "\n" for letter in letters)
-        r = requests.post(f"{self._url}/write", data=body.encode(), timeout=QUESTDB_TIMEOUT_S)
+        r = requests.post(f"{self._url}/write", data=body.encode(), timeout=self._timeout_s)
         r.raise_for_status()
 
     def _headers(self, letter):
@@ -323,20 +331,19 @@ class DeadLetters:
         ]
 
     def _ilp(self, letter):
-        tags = [f"stage={self.stage}", f"reason={_symbol(letter.reason)}"]
-        for name, value in (
-            ("operator", letter.operator),
-            ("bus_id", letter.bus_id),
-            ("topic", letter.topic),
-        ):
-            if _symbol(value):
-                tags.append(f"{name}={_symbol(value)}")
-        fields = [f'detail="{_string(_detail(letter.error))}"']
-        if letter.partition is not None:
-            fields.append(f"kafka_partition={letter.partition}i")
-        if letter.offset is not None:
-            fields.append(f"kafka_offset={letter.offset}i")
-        return f"{self.table}," + ",".join(tags) + " " + ",".join(fields)
+        tags = [
+            ("stage", self.stage),
+            ("reason", letter.reason),
+            ("operator", _symbol(letter.operator)),
+            ("bus_id", _symbol(letter.bus_id)),
+            ("topic", _symbol(letter.topic)),
+        ]
+        fields = [
+            ("detail", _one_line(_detail(letter.error))),
+            ("kafka_partition", letter.partition),
+            ("kafka_offset", letter.offset),
+        ]
+        return ilp_line(self.table, tags, fields)
 
     def _on_delivery(self, err, msg):
         if err is not None:

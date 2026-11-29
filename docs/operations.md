@@ -975,7 +975,8 @@ The **register gate**, `ops/schema_gate.py`, is the only way a schema reaches th
 drifted from its contract (exit 2), sets the subject to BACKWARD, refuses a schema the
 registry finds incompatible (exit 1, nothing registered), then registers. After a contract
 change: `python3 contracts/avsc.py run`, commit, then `python3 ops/schema_gate.py`
-(`--check-only` to check without registering).
+(`--check-only` to check without writing anything to the registry: it also refuses a
+subject that is not BACKWARD yet, which is what `ops/stream_setup.sh --check` runs).
 
 `rpk` from the host, through the container:
 
@@ -1029,10 +1030,13 @@ docker exec -it ghost-redpanda rpk topic consume bus-positions-dlq -n 5 --format
 **Shadow vs live.** The live table keeps one row per poll at receive time; the shadow one
 row per record time. So the comparison is per hour of record time, distinct
 `(operator, bus_id, recorded_at)` in `bus_positions` against rows in
-`bus_positions_stream`, over the last full hours ending 10 minutes ago, skipping hours
-before the stream's first record:
+`bus_positions_stream`, over the last full hours ending 10 minutes ago. When the stream
+started inside that window, pass its start with `--since`: only hours starting at or after
+it are compared (the shadow's oldest record time is no guide, because republished stale
+buses carry record times from before the stream started):
 
 ```bash
 python3 ops/stream_compare.py              # last 6 h, tolerance 0.5 %, exit 0/1
+python3 ops/stream_compare.py --since 2026-11-29T14:20   # UTC unless an offset is given
 python3 ops/stream_compare.py --hours 24 --tolerance 0.002
 ```

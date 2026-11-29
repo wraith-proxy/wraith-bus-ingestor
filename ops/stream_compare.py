@@ -1,6 +1,6 @@
 """Compare the stream's shadow table with the live table, per hour of record time.
 
-    python3 ops/stream_compare.py [--hours 6] [--tolerance 0.005] [--questdb URL]
+    python3 ops/stream_compare.py [--since ISO8601] [--hours 6] [--tolerance 0.005] [--questdb URL]
 
 The two tables count differently, so the comparison is on what both can agree on. The
 shadow's designated timestamp is the record time (SIRI RecordedAtTime), and a record the
@@ -8,7 +8,13 @@ feed repeats across polls collapses to one row there (dedup on timestamp, operat
 The live table stamps each row with its receive time and keeps one row per poll. So per
 hour of record time: live = distinct (operator, bus_id, recorded_at) in bus_positions,
 shadow = rows in bus_positions_stream. The window is the last full hours ending 10 minutes
-ago (late records have arrived), and only hours after the stream's first record count.
+ago (late records have arrived).
+
+When the stream started inside the window, pass its start as --since: only hours that start
+at or after it are compared, so a partial first hour never counts. The start cannot be
+inferred from the shadow's oldest record time (min(timestamp)): the feed keeps republishing
+stale buses, whose record times predate the stream by hours or days, so that minimum lies
+well before the real start and the partial hours after it would be compared and fail.
 
 Exit 0 when every compared hour is within the tolerance (default 0.5 %), 1 otherwise (and
 when there is no hour to compare yet), 2 when QuestDB cannot be queried. Read-only: this
@@ -95,25 +101,33 @@ def window(now, hours=6):
     return end - hours * HOUR, end
 
 
-def compare(live, shadow, stream_start, tolerance=TOLERANCE):
-    """Compare per-hour counts; hours before the stream's first full hour are skipped.
+def parse_since(text):
+    """The stream's start, from ISO 8601 text; read as UTC when it carries no offset.
+
+    Args:
+        text: E.g. "2026-11-29T09:30" or "2026-11-29T09:30:00+00:00".
+
+    Returns:
+        An aware datetime.
+    """
+    since = datetime.fromisoformat(text)
+    return since if since.tzinfo else since.replace(tzinfo=UTC)
+
+
+def compare(live, shadow, since=None, tolerance=TOLERANCE):
+    """Compare per-hour counts, only for hours that start at or after `since`.
 
     Args:
         live: Hour start -> distinct live Position reports.
         shadow: Hour start -> shadow rows (an absent hour counts as 0).
-        stream_start: Record time of the shadow's first row, or None when it is empty.
+        since: When the stream started (aware), or None to compare every hour given.
         tolerance: Largest allowed |shadow - live| / live.
 
     Returns:
         A Comparison.
     """
     result = Comparison(tolerance=tolerance)
-    if stream_start is None:
-        return result
-    first = _floor_hour(stream_start)
-    if first < stream_start:
-        first += HOUR  # the stream started mid-hour: that hour is partial
-    for hour in sorted(h for h in live if h >= first):
+    for hour in sorted(h for h in live if since is None or h >= since):
         n_live, n_shadow = live[hour], shadow.get(hour, 0)
         if n_live:
             diff = (n_shadow - n_live) / n_live
@@ -139,7 +153,7 @@ def report(result):
             f"{h.hour:%Y-%m-%d %H:%M}{'':<8} {h.live:>10} {h.shadow:>10} {h.diff:>+9.3%}{mark}"
         )
     if not result.hours:
-        lines.append("(no full hour of record time since the stream started)")
+        lines.append("(no full hour of record time to compare: see --since)")
     verdict = "PASS" if result.ok else "FAIL"
     lines.append(f"compare: {verdict} (tolerance {result.tolerance:.2%}, {len(result.hours)} h)")
     return "\n".join(lines)
@@ -160,7 +174,7 @@ def _iso(t):
 
 
 def counts(questdb, start, end, shadow_table=SHADOW_TABLE):
-    """Read the per-hour counts and the stream's start from QuestDB.
+    """Read the per-hour counts from QuestDB.
 
     One live query per hour, so QuestDB holds one hour's distinct set at a time.
 
@@ -171,10 +185,8 @@ def counts(questdb, start, end, shadow_table=SHADOW_TABLE):
         shadow_table: Shadow table name.
 
     Returns:
-        (live, shadow, stream_start) as compare() takes them.
+        (live, shadow) as compare() takes them.
     """
-    ((first,),) = _sql(questdb, f"select min(timestamp) from {shadow_table}")
-    stream_start = datetime.fromisoformat(first) if first else None
     live, shadow = {}, {}
     hour = start
     while hour < end:
@@ -192,7 +204,7 @@ def counts(questdb, start, end, shadow_table=SHADOW_TABLE):
             f"where timestamp >= '{_iso(hour)}' and timestamp < '{_iso(nxt)}'",
         )
         hour = nxt
-    return live, shadow, stream_start
+    return live, shadow
 
 
 def main(argv=None):
@@ -205,6 +217,12 @@ def main(argv=None):
         0 when every compared hour is within tolerance, 1 otherwise, 2 on a query failure.
     """
     ap = argparse.ArgumentParser(description=main.__doc__)
+    ap.add_argument(
+        "--since",
+        type=parse_since,
+        help="when the stream started (ISO 8601, UTC unless an offset is given): "
+        "only hours starting at or after it are compared",
+    )
     ap.add_argument("--hours", type=int, default=6, help="hours to compare (default 6)")
     ap.add_argument("--tolerance", type=float, default=TOLERANCE, help="relative, 0.005 = 0.5%%")
     ap.add_argument("--questdb", default=QUESTDB, help="QuestDB HTTP base URL")
@@ -212,11 +230,11 @@ def main(argv=None):
     args = ap.parse_args(argv)
     start, end = window(datetime.now(UTC), args.hours)
     try:
-        live, shadow, stream_start = counts(args.questdb.rstrip("/"), start, end, args.table)
+        live, shadow = counts(args.questdb.rstrip("/"), start, end, args.table)
     except (requests.RequestException, KeyError, ValueError) as exc:
         print(f"compare: cannot query QuestDB: {exc.__class__.__name__}: {exc}")
         return 2
-    result = compare(live, shadow, stream_start, args.tolerance)
+    result = compare(live, shadow, args.since, args.tolerance)
     print(report(result))
     return 0 if result.ok else 1
 
