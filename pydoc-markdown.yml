@@ -19,7 +19,7 @@ loaders:
   # Contracts
   - type: python
     search_path: [contracts]
-    modules: [policy, validate]
+    modules: [avsc, policy, validate]
   # GTFS
   - type: python
     search_path: [gtfs]
@@ -99,6 +99,8 @@ renderer:
     - title: Contracts
       name: contracts
       contents:
+        - 'avsc'
+        - 'avsc.*'
         - 'policy'
         - 'policy.*'
         - 'validate'

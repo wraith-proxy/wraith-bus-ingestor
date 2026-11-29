@@ -60,6 +60,11 @@ dbt = [
     "dbt-core==1.12.4",
     "dbt-duckdb==1.11.0",
 ]
+# The streaming side channel (spec #99): producer, consumer and Schema Registry
+# client, with fastavro for Avro. Pinned per research #88.
+stream = [
+    "confluent-kafka[avro,schemaregistry]==2.16.2",
+]
 dev = [
     "ruff",
     "ty",
