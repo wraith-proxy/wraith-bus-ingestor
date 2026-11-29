@@ -4,13 +4,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-# Only `requests` is needed here (plus stdlib xml.etree) -- the ingestor used
-# to also install protobuf and gtfs-realtime-bindings, which ingest.py never
-# imported. duckdb/dbt-core are their own optional extras now and not
-# requested here, so this only pulls the small base dependency set flask/
-# flask-cors/tzdata/requests/pyyaml -- still more than this script strictly
-# needs, but built the same way as the other two images for consistency.
-RUN uv sync --frozen --no-dev --no-install-project
-COPY ingestor/ingest.py .
+# One image for two services: the ingestor (ingest.py) and the stream's shadow sink
+# (consume.py, ADR-0012). The base set brings `requests` (plus stdlib xml.etree); the
+# `stream` extra adds confluent-kafka with its bundled librdkafka and fastavro, all prebuilt
+# manylinux wheels, so no compiler is needed (research #88, about +46 MB). duckdb/dbt-core
+# are their own optional extras and not requested here. The ingestor used to also install
+# protobuf and gtfs-realtime-bindings, which ingest.py never imported.
+RUN uv sync --frozen --no-dev --no-install-project --extra stream
+COPY ingestor/*.py ./
 
 CMD ["uv", "run", "--no-sync", "python", "-u", "ingest.py"]

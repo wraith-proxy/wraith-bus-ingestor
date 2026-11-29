@@ -15,7 +15,7 @@ loaders:
   # Ops
   - type: python
     search_path: [ops]
-    modules: [compile_metrics, cutover_compare, incident, publish_marts_state, ready_gate, salvage_legacy_archive, schema_gate, sla_check, sql_ratchet]
+    modules: [compile_metrics, cutover_compare, incident, publish_marts_state, ready_gate, salvage_legacy_archive, schema_gate, sla_check, sql_ratchet, stream_compare]
   # Contracts
   - type: python
     search_path: [contracts]
@@ -31,7 +31,7 @@ loaders:
   # Ingestor
   - type: python
     search_path: [ingestor]
-    modules: [ingest]
+    modules: [consume, ingest, positions, stream]
   # dbt scripts
   - type: python
     search_path: [dbt]
@@ -98,6 +98,8 @@ renderer:
         - 'sla_check.*'
         - 'sql_ratchet'
         - 'sql_ratchet.*'
+        - 'stream_compare'
+        - 'stream_compare.*'
     - title: Contracts
       name: contracts
       contents:
@@ -122,8 +124,14 @@ renderer:
     - title: Ingestor
       name: ingestor
       contents:
+        - 'consume'
+        - 'consume.*'
         - 'ingest'
         - 'ingest.*'
+        - 'positions'
+        - 'positions.*'
+        - 'stream'
+        - 'stream.*'
     - title: dbt scripts
       name: dbt
       contents:

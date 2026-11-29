@@ -1123,3 +1123,177 @@ Check the SQL line counts against the baseline, or rewrite it with --update.
 
   0 on success, 1 when the counts differ from the baseline.
 
+<a id="stream_compare"></a>
+
+## stream\_compare
+
+Compare the stream's shadow table with the live table, per hour of record time.
+
+    python3 ops/stream_compare.py [--hours 6] [--tolerance 0.005] [--questdb URL]
+
+The two tables count differently, so the comparison is on what both can agree on. The
+shadow's designated timestamp is the record time (SIRI RecordedAtTime), and a record the
+feed repeats across polls collapses to one row there (dedup on timestamp, operator, bus_id).
+The live table stamps each row with its receive time and keeps one row per poll. So per
+hour of record time: live = distinct (operator, bus_id, recorded_at) in bus_positions,
+shadow = rows in bus_positions_stream. The window is the last full hours ending 10 minutes
+ago (late records have arrived), and only hours after the stream's first record count.
+
+Exit 0 when every compared hour is within the tolerance (default 0.5 %), 1 otherwise (and
+when there is no hour to compare yet), 2 when QuestDB cannot be queried. Read-only: this
+module only runs SELECTs.
+
+Environment:
+    QUESTDB_HTTP: QuestDB HTTP base URL (default http://localhost:9001, the host port).
+
+<a id="stream_compare.HourResult"></a>
+
+### HourResult
+
+```python
+@dataclass(frozen=True)
+class HourResult()
+```
+
+One compared hour.
+
+**Attributes**:
+
+- `hour` - Start of the hour of record time (UTC).
+- `live` - Distinct Position reports in the live table.
+- `shadow` - Rows in the shadow table.
+- `diff` - (shadow - live) / live; 0 when both are 0, infinite when only live is 0.
+- `ok` - Whether |diff| is within the tolerance.
+
+<a id="stream_compare.Comparison"></a>
+
+### Comparison
+
+```python
+@dataclass
+class Comparison()
+```
+
+The verdict over a window.
+
+**Attributes**:
+
+- `hours` - The compared hours, oldest first.
+- `tolerance` - The relative tolerance applied.
+- `ok` - True when at least one hour was compared and all are within tolerance.
+
+<a id="stream_compare.Comparison.ok"></a>
+
+#### ok
+
+```python
+@property
+def ok()
+```
+
+Whether there is evidence and all of it agrees.
+
+<a id="stream_compare.window"></a>
+
+### window
+
+```python
+def window(now, hours=6)
+```
+
+The last `hours` full hours of record time that have had time to settle.
+
+**Arguments**:
+
+- `now` - Current time (aware, UTC).
+- `hours` - Number of hours.
+  
+
+**Returns**:
+
+  (start, end) hour boundaries, end exclusive.
+
+<a id="stream_compare.compare"></a>
+
+### compare
+
+```python
+def compare(live, shadow, stream_start, tolerance=TOLERANCE)
+```
+
+Compare per-hour counts; hours before the stream's first full hour are skipped.
+
+**Arguments**:
+
+- `live` - Hour start -> distinct live Position reports.
+- `shadow` - Hour start -> shadow rows (an absent hour counts as 0).
+- `stream_start` - Record time of the shadow's first row, or None when it is empty.
+- `tolerance` - Largest allowed |shadow - live| / live.
+  
+
+**Returns**:
+
+  A Comparison.
+
+<a id="stream_compare.report"></a>
+
+### report
+
+```python
+def report(result)
+```
+
+Render a comparison as a table and a verdict line.
+
+**Arguments**:
+
+- `result` - A Comparison.
+  
+
+**Returns**:
+
+  The text to print.
+
+<a id="stream_compare.counts"></a>
+
+### counts
+
+```python
+def counts(questdb, start, end, shadow_table=SHADOW_TABLE)
+```
+
+Read the per-hour counts and the stream's start from QuestDB.
+
+One live query per hour, so QuestDB holds one hour's distinct set at a time.
+
+**Arguments**:
+
+- `questdb` - QuestDB HTTP base URL.
+- `start` - First hour (inclusive).
+- `end` - Last hour (exclusive).
+- `shadow_table` - Shadow table name.
+  
+
+**Returns**:
+
+  (live, shadow, stream_start) as compare() takes them.
+
+<a id="stream_compare.main"></a>
+
+### main
+
+```python
+def main(argv=None)
+```
+
+Print the shadow-vs-live table for the window and return the verdict.
+
+**Arguments**:
+
+- `argv` - Command-line arguments (default sys.argv[1:]).
+  
+
+**Returns**:
+
+  0 when every compared hour is within tolerance, 1 otherwise, 2 on a query failure.
+

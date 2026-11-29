@@ -182,5 +182,5 @@ addopts = [
     # visible in the CI log, not a silent pass.
     "-rs",
 ]
-pythonpath = ["backend", "archiver", "ops"]
-testpaths = ["backend", "archiver", "ops", "tests"]
+pythonpath = ["backend", "archiver", "ops", "ingestor"]
+testpaths = ["backend", "archiver", "ops", "ingestor", "tests"]

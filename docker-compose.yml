@@ -154,10 +154,38 @@ services:
     environment:
       - BODS_API_KEY=${BODS_API_KEY}
       - QUESTDB_URL=${QUESTDB_URL}
+      # The streaming side channel (ADR-0012). Deliberately no depends_on redpanda: the
+      # ingestor must start, and keep writing bus_positions, without the broker; publishing
+      # never blocks the QuestDB write, and an absent broker only costs the stream.
+      - KAFKA_BOOTSTRAP=redpanda:9092
+      - SCHEMA_REGISTRY_URL=http://redpanda:8081
     networks:
       - ghost-net
     depends_on:
       - db
+
+  # The stream's shadow sink (ADR-0012): consumes bus-positions in its own consumer group and
+  # writes bus_positions_stream, committing only after QuestDB has the batch. Same image as
+  # the ingestor, a different entry point.
+  stream-consumer:
+    build:
+      context: .
+      dockerfile: ingestor/Dockerfile
+    container_name: ${STREAM_CONSUMER_CONTAINER}
+    restart: unless-stopped
+    # One 500-record batch in flight plus librdkafka's fetch buffers; small by design.
+    mem_limit: 256m
+    memswap_limit: 256m
+    command: ["uv", "run", "--no-sync", "python", "-u", "consume.py"]
+    environment:
+      - KAFKA_BOOTSTRAP=redpanda:9092
+      - SCHEMA_REGISTRY_URL=http://redpanda:8081
+      - QUESTDB_URL=${QUESTDB_URL}
+    networks:
+      - ghost-net
+    depends_on:
+      - db
+      - redpanda
 
   # Reads QuestDB over the Postgres wire protocol on 8812 (already published by
   # the db service), so a dashboard panel is a direct query against the live
