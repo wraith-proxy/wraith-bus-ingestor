@@ -306,6 +306,34 @@ services:
     networks:
       - ghost-net
 
+  # The broker's own metrics for the streaming side channel (ADR-0012): consumer lag as
+  # Redpanda measures it, so lag still shows while the consumer is down, plus records in and
+  # out per topic. Scrape config: ops/prometheus/prometheus.yml; Grafana reads it as the
+  # `prometheus` datasource (dashboard "Wraith Bus Stream"). No host port: only Grafana
+  # queries it, over ghost-net, same as api and osrm. Prometheus has no auth of its own.
+  prometheus:
+    # Pinned: a Prometheus upgrade can change the TSDB format under the volume. The official
+    # image is busybox-based (no apt), so it does not follow the ../_patch pattern; like
+    # grafana and ntfy it is patched by bumping this tag.
+    image: prom/prometheus:v3.16.0
+    container_name: ${PROMETHEUS_CONTAINER}
+    restart: unless-stopped
+    # One scrape target of a few hundred series: tens of MB in practice. Swap equal to the
+    # cap so a runaway OOM-kills this container instead of thrashing the host.
+    mem_limit: 256m
+    memswap_limit: 256m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # About the same window as the hot QuestDB data, and a hard size cap as a backstop.
+      - --storage.tsdb.retention.time=8d
+      - --storage.tsdb.retention.size=1GB
+    volumes:
+      - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - ghost-net
+
 networks:
   # Owned by ghost-site's own compose file (name: ghost-net, driver: bridge).
   # ghost-site must be brought up first on a cold boot so this network
@@ -320,3 +348,6 @@ volumes:
   # empty start costs nothing; and Docker's volume store is on the SSD and copies the image's
   # uid 101 ownership into a new volume, so no sudo chown is needed before the first `up`.
   redpanda_data:
+  # Same reasoning: eight days of broker metrics, cheap to lose, and the image's uid 65534
+  # ownership is copied into a new named volume, so no chown before the first `up`.
+  prometheus_data:

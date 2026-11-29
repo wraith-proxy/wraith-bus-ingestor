@@ -1,0 +1,16 @@
+# Prometheus (the `prometheus` compose service), which scrapes Redpanda's /public_metrics
+# for the streaming side channel (ADR-0012). Only the Wraith Bus Stream dashboard uses it;
+# QuestDB stays the default datasource for everything else. No auth: Prometheus has no
+# host port and is reachable only over ghost-net.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: false
+    jsonData:
+      # Matches the scrape interval, so $__rate_interval spans at least four scrapes.
+      timeInterval: 60s
