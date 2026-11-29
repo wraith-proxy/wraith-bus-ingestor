@@ -39,6 +39,7 @@ from confluent_kafka.schema_registry.avro import AvroDeserializer
 from confluent_kafka.schema_registry.error import SchemaRegistryError
 from confluent_kafka.serialization import MessageField, SerializationContext
 from positions import to_ilp
+from questdb_http import ensure_table
 
 log = logging.getLogger("consume")
 
@@ -163,16 +164,10 @@ class QuestSink:
     def ensure_table(self):
         """Create the table if it does not exist, and hold it to its TTL.
 
-        The ALTER is idempotent and covers a table created before the TTL was in the DDL.
-
         Raises:
             requests.RequestException: QuestDB refused the DDL or could not be reached.
         """
-        for query in (shadow_ddl(self.table), f"ALTER TABLE {self.table} SET TTL {SHADOW_TTL};"):
-            r = requests.get(
-                f"{self.url}/exec", params={"query": query}, timeout=QUESTDB_TIMEOUT_S
-            )
-            r.raise_for_status()
+        ensure_table(self.url, shadow_ddl(self.table), self.table, SHADOW_TTL, QUESTDB_TIMEOUT_S)
 
     def write(self, rows):
         """Write rows in one ILP request, each stamped with its own record time.

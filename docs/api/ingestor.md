@@ -100,8 +100,6 @@ def ensure_table()
 
 Create the table if it does not exist, and hold it to its TTL.
 
-The ALTER is idempotent and covers a table created before the TTL was in the DDL.
-
 **Raises**:
 
 - `requests.RequestException` - QuestDB refused the DDL or could not be reached.
@@ -449,8 +447,6 @@ def ensure_table()
 
 Create the dead-letter table if missing, and hold it to its TTL.
 
-The ALTER is idempotent and covers a table created before the TTL was in the DDL.
-
 **Raises**:
 
 - `requests.RequestException` - QuestDB refused the DDL or could not be reached.
@@ -690,6 +686,42 @@ One ILP line for a row.
 
   The ILP line, without a trailing newline.
 
+<a id="questdb_http"></a>
+
+## questdb\_http
+
+QuestDB's HTTP API as the stream's writers use it: tables declared up front, with a TTL.
+
+Both stream tables (the shadow table in consume.py, the dead-letter table in deadletter.py)
+are pre-created rather than left to ILP auto-create, which would infer other column types,
+skip dedup and set no TTL. The archiver only moves bus_positions, so a TTL is what bounds
+these tables on the SSD.
+
+<a id="questdb_http.ensure_table"></a>
+
+### ensure\_table
+
+```python
+def ensure_table(url, ddl, table, ttl, timeout_s)
+```
+
+Create a table if missing, and hold it to its TTL.
+
+The ALTER is idempotent and covers a table created before its DDL carried the TTL.
+
+**Arguments**:
+
+- `url` - QuestDB HTTP base URL, without a trailing slash.
+- `ddl` - The table's idempotent CREATE TABLE IF NOT EXISTS statement.
+- `table` - Table name.
+- `ttl` - TTL as QuestDB takes it, e.g. "3 DAYS".
+- `timeout_s` - Seconds per request.
+  
+
+**Raises**:
+
+- `requests.RequestException` - QuestDB refused the DDL or could not be reached.
+
 <a id="stream"></a>
 
 ## stream
@@ -761,7 +793,7 @@ Wrap a producer and a value serialiser, or neither for a disabled publisher.
 **Arguments**:
 
 - `producer` - A confluent_kafka Producer, or None to disable publishing.
-- `serialise` - Value serialiser, called as serialise(row, SerializationContext).
+- `serialise` - Value serialiser for the topic, called as serialise(row) -> bytes.
 - `topic` - Topic to publish to.
 - `dead_letters` - Produce-stage deadletter.DeadLetters (required with a producer).
 

@@ -27,6 +27,7 @@ import re
 from dataclasses import dataclass
 
 import requests
+from questdb_http import ensure_table
 
 log = logging.getLogger("deadletter")
 
@@ -243,16 +244,10 @@ class DeadLetters:
     def ensure_table(self):
         """Create the dead-letter table if missing, and hold it to its TTL.
 
-        The ALTER is idempotent and covers a table created before the TTL was in the DDL.
-
         Raises:
             requests.RequestException: QuestDB refused the DDL or could not be reached.
         """
-        for query in (dead_letter_ddl(self.table), f"ALTER TABLE {self.table} SET TTL {TTL};"):
-            r = requests.get(
-                f"{self._url}/exec", params={"query": query}, timeout=QUESTDB_TIMEOUT_S
-            )
-            r.raise_for_status()
+        ensure_table(self._url, dead_letter_ddl(self.table), self.table, TTL, QUESTDB_TIMEOUT_S)
         self._table_ready = True
 
     def record(self, letters):
