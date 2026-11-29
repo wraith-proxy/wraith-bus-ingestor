@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 #
-# Set up the streaming side channel (ADR-0012) on a running Redpanda: topics, then the
-# value schema through the register gate. Idempotent: safe to rerun at any time.
+# Set up the streaming side channel (ADR-0012) on a running Redpanda: cluster settings,
+# topics, then the value schema through the register gate. Idempotent: safe to rerun at any
+# time.
 #
-#   ops/stream_setup.sh            # wait for the broker, create/align topics, run the gate
+#   ops/stream_setup.sh            # wait for the broker, align settings and topics, run the gate
 #   ops/stream_setup.sh --check    # preflight only: reads everything, changes nothing
 #
 # No root needed: rpk runs inside the broker container (`docker exec`, docker group), and
 # the gate talks to the registry's loopback host port. Stages:
 #   1. container healthy       (waits up to WAIT_SECONDS, default 120)
-#   2. topics                  create if missing, else `rpk topic alter-config` to the values below
-#   3. topic configs           read back and compared, key by key
-#   4. register gate           ops/schema_gate.py: drift check, BACKWARD, compatibility, register
-#   5. registry                subjects listed, the subject's compatibility printed
+#   2. cluster config          `rpk cluster config set` where it differs, then read back
+#   3. topics                  create if missing, else `rpk topic alter-config` to the values below
+#   4. topic configs           read back and compared, key by key
+#   5. register gate           ops/schema_gate.py: drift check, BACKWARD, compatibility, register
+#   6. registry                subjects listed, the subject's compatibility printed
 #
 # Container name: $REDPANDA_CONTAINER, else that ONE variable read from the repo's .env
 # (nothing else from .env is read or printed). Registry: $SCHEMA_REGISTRY_URL, else the
@@ -29,6 +31,22 @@ SUBJECT="bus-positions-value"
 WAIT_SECONDS="${WAIT_SECONDS:-120}"
 # The repo venv when there is one (dev box), else the system python3 (requests + pyyaml).
 PY="$REPO/.venv/bin/python"; [[ -x "$PY" ]] || PY=python3
+
+# Cluster property -> its value as `rpk cluster config set` takes it (arrays as JSON). None
+# of these needs a restart; each is set only when the broker's value differs.
+#   enable_consumer_group_metrics: adds consumer_lag to the default [group, partition], so
+#     the broker itself exports redpanda_kafka_consumer_group_lag_max/_sum on /public_metrics
+#     (research #86). Lag measured by the broker still shows when the consumer is down.
+#   consumer_group_lag_collection_interval_sec: how often the broker recomputes lag; matches
+#     the 60 s scrape interval in ops/prometheus/prometheus.yml (the docs say to keep them
+#     equal). 60 is the default, pinned here so the two cannot drift apart silently.
+#   auto_create_topics_enabled: --mode=dev-container turns it on. Off, as in production
+#     Kafka: topics are declared here, and a typo'd topic name is an error, never a new topic.
+declare -A CLUSTER=(
+  [enable_consumer_group_metrics]='["group","partition","consumer_lag"]'
+  [consumer_group_lag_collection_interval_sec]='60'
+  [auto_create_topics_enabled]='false'
+)
 
 # Topic -> its configs, `key=value` separated by spaces. One partition each: one producer,
 # one consumer, and ordering per bus without thinking about keys. The live topic is capped at
@@ -79,6 +97,10 @@ fi
 rpk() { docker exec "$C" rpk "$@"; }
 # `rpk topic describe -s` exits 0 for a missing topic; the config read (-c) is the one that fails.
 topic_exists() { rpk topic describe "$1" -c >/dev/null 2>&1; }
+# One comparable spelling for a cluster value: `rpk cluster config get` prints an array as
+# YAML lines (`- group`), `set` takes it as JSON; both become `group,partition,...`.
+flat() { sed 's/^- //' | paste -sd, | tr -d '[]" '; }
+cluster_value() { rpk cluster config get "$1" 2>/dev/null | flat; }
 
 major "Stream setup ($([[ $CHECK -eq 1 ]] && echo 'preflight, changes nothing' || echo 'apply'))"
 minor "container $C, registry $REGISTRY, subject $SUBJECT"
@@ -94,8 +116,20 @@ until timeout 10 docker exec "$C" rpk cluster health --exit-when-healthy >/dev/n
 done
 good "$C healthy"
 
-# ---- 2. topics --------------------------------------------------------------
-major "2. Topics"
+# ---- 2. cluster config ------------------------------------------------------
+major "2. Cluster config"
+for k in "${!CLUSTER[@]}"; do
+  want="$(flat <<< "${CLUSTER[$k]}")"
+  got="$(cluster_value "$k")"
+  if [[ "$got" == "$want" ]]; then good "$k=$got"; continue; fi
+  if [[ $CHECK -eq 1 ]]; then warn "$k=$got, a real run sets $want"; continue; fi
+  rpk cluster config set "$k" "${CLUSTER[$k]}" >/dev/null || { bad "$k: set to $want failed"; continue; }
+  was="$got"; got="$(cluster_value "$k")"     # read back: the broker's word, not rpk's exit code
+  [[ "$got" == "$want" ]] && good "$k=$got (was $was)" || bad "$k=$got after set, want $want"
+done
+
+# ---- 3. topics --------------------------------------------------------------
+major "3. Topics"
 for t in "${!TOPICS[@]}"; do
   read -ra kv <<< "${TOPICS[$t]}"
   if topic_exists "$t"; then
@@ -111,8 +145,8 @@ for t in "${!TOPICS[@]}"; do
   fi
 done
 
-# ---- 3. read back -----------------------------------------------------------
-major "3. Topic configs read back"
+# ---- 4. read back -----------------------------------------------------------
+major "4. Topic configs read back"
 for t in "${!TOPICS[@]}"; do
   configs="$(rpk topic describe "$t" -c 2>/dev/null)" || { [[ $CHECK -eq 1 ]] && warn "$t: nothing to read" || bad "$t: describe failed"; continue; }
   parts="$(rpk topic describe "$t" -s 2>/dev/null | awk '$1 == "PARTITIONS" {print $2}')"
@@ -127,8 +161,8 @@ for t in "${!TOPICS[@]}"; do
   done
 done
 
-# ---- 4. register gate -------------------------------------------------------
-major "4. Register gate ($SUBJECT)"
+# ---- 5. register gate -------------------------------------------------------
+major "5. Register gate ($SUBJECT)"
 if [[ $CHECK -eq 1 ]]; then
   # The gate sets BACKWARD on the subject even with --check-only, so the preflight stops at
   # the drift check and leaves the registry untouched.
@@ -145,8 +179,8 @@ else
   esac
 fi
 
-# ---- 5. registry ------------------------------------------------------------
-major "5. Registry"
+# ---- 6. registry ------------------------------------------------------------
+major "6. Registry"
 if subjects="$(curl -sf --max-time 5 "$REGISTRY/subjects")"; then
   good "subjects: $subjects"
   level="$(curl -s --max-time 5 "$REGISTRY/config/$SUBJECT")"
