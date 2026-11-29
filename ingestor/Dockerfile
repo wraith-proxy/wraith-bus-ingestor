@@ -11,6 +11,9 @@ COPY pyproject.toml uv.lock ./
 # are their own optional extras and not requested here. The ingestor used to also install
 # protobuf and gtfs-realtime-bindings, which ingest.py never imported.
 RUN uv sync --frozen --no-dev --no-install-project --extra stream
-COPY ingestor/*.py ./
+# Named files, not ingestor/*.py: a wildcard makes BuildKit walk the whole context,
+# which trips over the data volumes other uids own (grafana_data/csv), and it would also
+# ship the test files.
+COPY ingestor/ingest.py ingestor/positions.py ingestor/stream.py ingestor/consume.py ./
 
 CMD ["uv", "run", "--no-sync", "python", "-u", "ingest.py"]
