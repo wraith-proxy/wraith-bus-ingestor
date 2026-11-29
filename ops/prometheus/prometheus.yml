@@ -1,0 +1,26 @@
+# Prometheus for the streaming side channel (ADR-0012, spec #99 ticket #105). It exists to
+# hold the broker's own view of the stream: consumer lag measured by Redpanda, not by the
+# consumer (a consumer that is down cannot report that it is behind), plus records in and
+# out per topic. Grafana reads it as the `prometheus` datasource; the dashboard is
+# ops/grafana/provisioning/dashboards/wraith-stream.json.
+#
+# Retention (8 days, capped at 1 GB) is set on the command line in docker-compose.yml.
+global:
+  scrape_interval: 60s
+  evaluation_interval: 60s
+
+scrape_configs:
+  # Redpanda's low-cardinality endpoint on the admin port, over ghost-net. 60 s because the
+  # broker recomputes consumer lag only every consumer_group_lag_collection_interval_sec
+  # (60, set by ops/stream_setup.sh); a faster scrape would only repeat the same value.
+  # ops/test_stream_dashboard.py fails if the two drift apart.
+  - job_name: redpanda
+    metrics_path: /public_metrics
+    scrape_interval: 60s
+    static_configs:
+      - targets: ['redpanda:9644']
+
+  # Prometheus's own health (samples ingested, TSDB size), for when the panels go blank.
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']
