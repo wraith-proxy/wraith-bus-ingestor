@@ -91,12 +91,58 @@ def test_required_field_without_default_is_rejected(subject):
     assert _versions(subject) == [1]
 
 
-def test_check_only_registers_nothing(subject):
-    result = schema_gate.gate(REGISTRY, subject, AVSC.read_text(), register=False)
+def _config(subject):
+    """The subject's own compatibility level, or None when it has none set."""
+    r = requests.get(f"{REGISTRY}/config/{subject}", timeout=5)
+    return None if r.status_code == 404 else r.json()["compatibilityLevel"]
+
+
+def _set_config(subject, level):
+    requests.put(
+        f"{REGISTRY}/config/{subject}", json={"compatibility": level}, timeout=5
+    ).raise_for_status()
+
+
+def test_check_only_passes_a_backward_subject_and_registers_nothing(subject):
+    schema_gate.gate(REGISTRY, subject, AVSC.read_text())
+
+    added = _with_field({"name": "extra_note", "type": ["null", "string"], "default": None})
+    result = schema_gate.gate(REGISTRY, subject, added, register=False)
 
     assert result.compatible
     assert result.registered_version is None
+    assert _versions(subject) == [1]
+    assert _config(subject) == "BACKWARD"
+
+
+def test_check_only_writes_nothing_to_a_subject_never_set_up(subject):
+    assert _config(subject) is None
+
+    result = schema_gate.gate(REGISTRY, subject, AVSC.read_text(), register=False)
+
+    assert not result.compatible
+    assert any("BACKWARD" in m for m in result.messages), result.messages
+    assert _config(subject) is None, "a check-only run must not set the compatibility"
     assert _versions(subject) == []
+
+
+def test_check_only_refuses_a_subject_that_is_not_backward_and_leaves_it_so(subject):
+    schema_gate.gate(REGISTRY, subject, AVSC.read_text())
+    _set_config(subject, "NONE")
+
+    result = schema_gate.gate(REGISTRY, subject, AVSC.read_text(), register=False)
+
+    assert not result.compatible
+    assert any("NONE" in m for m in result.messages), result.messages
+    assert _config(subject) == "NONE"
+
+
+def test_cli_check_only_exits_one_when_the_subject_is_not_backward(subject, capsys):
+    rc = schema_gate.main(["--check-only", "--registry", REGISTRY, "--subject", subject])
+
+    assert rc == 1
+    assert "BACKWARD" in capsys.readouterr().out
+    assert _config(subject) is None
 
 
 def test_cli_registers_and_exits_zero(subject, capsys):

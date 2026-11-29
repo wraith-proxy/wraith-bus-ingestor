@@ -686,17 +686,19 @@ here, in this order:
 1. the schema file must still match the contract it is generated from
    (`contracts/avsc.py check`); a drifted file is refused before any registry call;
 2. the subject is set to BACKWARD, so a consumer on the new schema can read every
-   record already on the topic;
+   record already on the topic; `--check-only` writes nothing, so it instead reads the
+   subject's level and refuses one that is not BACKWARD (a registering run sets it);
 3. when the subject already has versions, the registry checks the new schema against
    the latest one; an incompatible schema is refused and nothing is registered;
 4. unless `--check-only`, the schema is registered (an identical one is a no-op that
    returns the existing version).
 
     python3 ops/schema_gate.py                # check, then register
-    python3 ops/schema_gate.py --check-only   # check, register nothing
+    python3 ops/schema_gate.py --check-only   # check, write nothing to the registry
 
-Exit codes: 0 compatible (and registered), 1 incompatible, 2 schema drifted from its
-contract, 3 registry unreachable or erroring.
+Exit codes: 0 compatible (and registered), 1 incompatible (or, with --check-only, the
+subject not BACKWARD), 2 schema drifted from its contract, 3 registry unreachable or
+erroring.
 
 <a id="schema_gate.GateResult"></a>
 
@@ -736,7 +738,8 @@ runs in main() before this is ever called.
 - `registry_url` - Base URL of the schema registry.
 - `subject` - Registry subject, e.g. "bus-positions-value".
 - `schema_str` - The Avro schema as JSON text.
-- `register` - False to check without registering.
+- `register` - False to check only: nothing is written to the registry, and a subject
+  whose own level is not BACKWARD is refused instead of set.
   
 
 **Returns**:
@@ -766,8 +769,8 @@ Command-line entry point: drift check, then gate().
 
 **Returns**:
 
-  Process exit code: 0 compatible, 1 incompatible, 2 drifted from the contract,
-  3 registry unreachable or erroring.
+  Process exit code: 0 compatible, 1 incompatible (or, check-only, the subject not
+  BACKWARD), 2 drifted from the contract, 3 registry unreachable or erroring.
 
 <a id="sla_check"></a>
 

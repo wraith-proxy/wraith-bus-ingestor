@@ -975,7 +975,8 @@ The **register gate**, `ops/schema_gate.py`, is the only way a schema reaches th
 drifted from its contract (exit 2), sets the subject to BACKWARD, refuses a schema the
 registry finds incompatible (exit 1, nothing registered), then registers. After a contract
 change: `python3 contracts/avsc.py run`, commit, then `python3 ops/schema_gate.py`
-(`--check-only` to check without registering).
+(`--check-only` to check without writing anything to the registry: it also refuses a
+subject that is not BACKWARD yet, which is what `ops/stream_setup.sh --check` runs).
 
 `rpk` from the host, through the container:
 
