@@ -270,10 +270,12 @@ to two places:
   (`__connect.errors.*`), kept for a later redrive;
 - a row in the QuestDB table stream_dead_letters, for the Grafana panel and the alert.
 
-How hard it tries depends on the stage. At the produce stage the ingestor's hot path comes
-first: writing is best effort, never raises and never waits for the broker. At the consume
-stage the offset is committed past a dead letter only once it is durably recorded, so a
-failure to record raises and the consumer retries the batch.
+How hard it tries depends on the stage. At the produce stage the ingestor's poll loop is
+waiting: writing is best effort, never raises and never waits for the broker, the table is
+created once per process, and each QuestDB call gives up after 2 s, so a dead letter costs
+a poll a few seconds at worst. At the consume stage the offset is committed past a dead
+letter only once it is durably recorded, so a failure to record raises and the consumer
+retries the batch.
 
 Environment (read by DeadLetters.from_env):
     STREAM_DLQ_TOPIC: DLQ topic (default bus-positions-dlq).
@@ -435,7 +437,7 @@ Build the dead letters the environment describes.
 
 **Returns**:
 
-  A DeadLetters; its table is created on first use, or by ensure_table().
+  A DeadLetters; its table is created by ensure_table() or on first use.
 
 <a id="deadletter.DeadLetters.ensure_table"></a>
 
@@ -445,7 +447,10 @@ Build the dead letters the environment describes.
 def ensure_table()
 ```
 
-Create the dead-letter table if missing, and hold it to its TTL.
+Create the dead-letter table if missing, and hold it to its TTL; once per process.
+
+Only a success is remembered: after a failure the next call (or dead letter) tries
+again.
 
 **Raises**:
 
@@ -461,9 +466,9 @@ def record(letters)
 
 Write dead letters to the DLQ topic and the dead-letter table.
 
-Produce stage: best effort; never raises, never waits for the broker, and a failure
-is logged. Consume stage: returns only once the broker has confirmed every DLQ
-record and QuestDB has accepted the rows.
+Produce stage: best effort; never raises, never waits for the broker, waits at most
+2 s per QuestDB call, and a failure is logged. Consume stage: returns only once the
+broker has confirmed every DLQ record and QuestDB has accepted the rows.
 
 **Arguments**:
 
@@ -486,9 +491,11 @@ bus_positions; it must never read back from, alter or delete anything in
 QuestDB, and it must never log the BODS API key.
 
 After each QuestDB post the same rows are handed to the stream publisher
-(ingestor/stream.py, ADR-0012), which never raises or blocks, and is a no-op
-when KAFKA_BOOTSTRAP is unset. A row the stream cannot serialise becomes a
-produce-stage dead letter (ingestor/deadletter.py); the direct write is unaffected.
+(ingestor/stream.py, ADR-0012), so publishing can never fail or reorder the
+QuestDB write; in the worst case (registry or QuestDB hung) it adds a few
+seconds to a poll. It is a no-op when KAFKA_BOOTSTRAP is unset. A row the
+stream cannot serialise becomes a produce-stage dead letter
+(ingestor/deadletter.py); the direct write is unaffected.
 
 Environment:
     BODS_API_KEY: BODS API key (required).
@@ -512,7 +519,8 @@ failure that should count toward the backoff in main().
 **Arguments**:
 
 - `publisher` - Stream publisher (stream.Publisher), handed the rows only
-  after the QuestDB post, so it can never delay that write.
+  after the QuestDB post, so it can never fail or reorder that write
+  (at worst it adds a few seconds to the poll).
   
 
 **Returns**:
@@ -728,10 +736,13 @@ The ALTER is idempotent and covers a table created before its DDL carried the TT
 
 Publish Position reports to the stream, beside the ingestor's direct QuestDB write.
 
-The streaming side channel (ADR-0012) is additive: bus_positions stays the system of record,
-so nothing here may slow or break that write. Publishing happens after the QuestDB post,
-never raises, never blocks on the broker (records are queued in librdkafka and delivered in
-the background) and, when KAFKA_BOOTSTRAP is unset, does nothing at all.
+The streaming side channel (ADR-0012) is additive: bus_positions stays the system of record.
+Publishing happens after the QuestDB post, so it can never fail or reorder that write. It
+never raises and never waits for the broker (records are queued in librdkafka and delivered
+in the background). Its only waits are bounded: the schema registry (one 2 s attempt, until
+the schema is cached) and best-effort produce-stage dead letters (2 s per QuestDB call), so
+in the worst case it adds a few seconds to a poll. When KAFKA_BOOTSTRAP is unset it does
+nothing at all.
 
 Records are Avro, serialised against the schema already registered for the topic's subject
 (ops/schema_gate.py registers it; this client never does), keyed by operator and bus id.
@@ -838,6 +849,7 @@ def publish(rows)
 
 Queue one record per row; never raises, never waits for delivery.
 
+A hung registry or QuestDB costs at most a few seconds (see the module docstring).
 Problems are logged as one line per call with counts, never one line per record.
 
 **Arguments**:

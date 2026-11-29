@@ -5,9 +5,11 @@ bus_positions; it must never read back from, alter or delete anything in
 QuestDB, and it must never log the BODS API key.
 
 After each QuestDB post the same rows are handed to the stream publisher
-(ingestor/stream.py, ADR-0012), which never raises or blocks, and is a no-op
-when KAFKA_BOOTSTRAP is unset. A row the stream cannot serialise becomes a
-produce-stage dead letter (ingestor/deadletter.py); the direct write is unaffected.
+(ingestor/stream.py, ADR-0012), so publishing can never fail or reorder the
+QuestDB write; in the worst case (registry or QuestDB hung) it adds a few
+seconds to a poll. It is a no-op when KAFKA_BOOTSTRAP is unset. A row the
+stream cannot serialise becomes a produce-stage dead letter
+(ingestor/deadletter.py); the direct write is unaffected.
 
 Environment:
     BODS_API_KEY: BODS API key (required).
@@ -57,7 +59,8 @@ def ingest(publisher):
 
     Args:
         publisher: Stream publisher (stream.Publisher), handed the rows only
-            after the QuestDB post, so it can never delay that write.
+            after the QuestDB post, so it can never fail or reorder that write
+            (at worst it adds a few seconds to the poll).
 
     Returns:
         True when the poll succeeded, False when it failed.

@@ -9,10 +9,12 @@ to two places:
   (`__connect.errors.*`), kept for a later redrive;
 - a row in the QuestDB table stream_dead_letters, for the Grafana panel and the alert.
 
-How hard it tries depends on the stage. At the produce stage the ingestor's hot path comes
-first: writing is best effort, never raises and never waits for the broker. At the consume
-stage the offset is committed past a dead letter only once it is durably recorded, so a
-failure to record raises and the consumer retries the batch.
+How hard it tries depends on the stage. At the produce stage the ingestor's poll loop is
+waiting: writing is best effort, never raises and never waits for the broker, the table is
+created once per process, and each QuestDB call gives up after 2 s, so a dead letter costs
+a poll a few seconds at worst. At the consume stage the offset is committed past a dead
+letter only once it is durably recorded, so a failure to record raises and the consumer
+retries the batch.
 
 Environment (read by DeadLetters.from_env):
     STREAM_DLQ_TOPIC: DLQ topic (default bus-positions-dlq).
@@ -46,7 +48,8 @@ DEFAULT_TABLE = "stream_dead_letters"
 # days, the same as the DLQ topic's retention.
 TTL = "30 DAYS"
 DETAIL_MAX = 500
-QUESTDB_TIMEOUT_S = 5
+# Seconds per QuestDB request. Short at the produce stage, where the poll loop waits.
+QUESTDB_TIMEOUT_S = {PRODUCE: 2, CONSUME: 5}
 # Consume stage: how long to wait for the broker to confirm the DLQ records.
 FLUSH_TIMEOUT_S = 10.0
 
@@ -217,6 +220,7 @@ class DeadLetters:
         self._producer = producer
         self._url = questdb_url.rstrip("/")
         self._flush_timeout_s = flush_timeout_s
+        self._timeout_s = QUESTDB_TIMEOUT_S[stage]
         self._table_ready = False
         self._undelivered = 0
 
@@ -230,7 +234,7 @@ class DeadLetters:
             environ: Mapping to read instead of os.environ (tests).
 
         Returns:
-            A DeadLetters; its table is created on first use, or by ensure_table().
+            A DeadLetters; its table is created by ensure_table() or on first use.
         """
         env = os.environ if environ is None else environ
         return cls(
@@ -242,20 +246,25 @@ class DeadLetters:
         )
 
     def ensure_table(self):
-        """Create the dead-letter table if missing, and hold it to its TTL.
+        """Create the dead-letter table if missing, and hold it to its TTL; once per process.
+
+        Only a success is remembered: after a failure the next call (or dead letter) tries
+        again.
 
         Raises:
             requests.RequestException: QuestDB refused the DDL or could not be reached.
         """
-        ensure_table(self._url, dead_letter_ddl(self.table), self.table, TTL, QUESTDB_TIMEOUT_S)
+        if self._table_ready:
+            return
+        ensure_table(self._url, dead_letter_ddl(self.table), self.table, TTL, self._timeout_s)
         self._table_ready = True
 
     def record(self, letters):
         """Write dead letters to the DLQ topic and the dead-letter table.
 
-        Produce stage: best effort; never raises, never waits for the broker, and a failure
-        is logged. Consume stage: returns only once the broker has confirmed every DLQ
-        record and QuestDB has accepted the rows.
+        Produce stage: best effort; never raises, never waits for the broker, waits at most
+        2 s per QuestDB call, and a failure is logged. Consume stage: returns only once the
+        broker has confirmed every DLQ record and QuestDB has accepted the rows.
 
         Args:
             letters: DeadLetters to record.
@@ -298,10 +307,9 @@ class DeadLetters:
                 )
         else:
             self._producer.poll(0)
-        if not self._table_ready:
-            self.ensure_table()
+        self.ensure_table()
         body = "".join(self._ilp(letter) + "\n" for letter in letters)
-        r = requests.post(f"{self._url}/write", data=body.encode(), timeout=QUESTDB_TIMEOUT_S)
+        r = requests.post(f"{self._url}/write", data=body.encode(), timeout=self._timeout_s)
         r.raise_for_status()
 
     def _headers(self, letter):

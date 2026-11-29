@@ -1,9 +1,12 @@
 """Publish Position reports to the stream, beside the ingestor's direct QuestDB write.
 
-The streaming side channel (ADR-0012) is additive: bus_positions stays the system of record,
-so nothing here may slow or break that write. Publishing happens after the QuestDB post,
-never raises, never blocks on the broker (records are queued in librdkafka and delivered in
-the background) and, when KAFKA_BOOTSTRAP is unset, does nothing at all.
+The streaming side channel (ADR-0012) is additive: bus_positions stays the system of record.
+Publishing happens after the QuestDB post, so it can never fail or reorder that write. It
+never raises and never waits for the broker (records are queued in librdkafka and delivered
+in the background). Its only waits are bounded: the schema registry (one 2 s attempt, until
+the schema is cached) and best-effort produce-stage dead letters (2 s per QuestDB call), so
+in the worst case it adds a few seconds to a poll. When KAFKA_BOOTSTRAP is unset it does
+nothing at all.
 
 Records are Avro, serialised against the schema already registered for the topic's subject
 (ops/schema_gate.py registers it; this client never does), keyed by operator and bus id.
@@ -139,6 +142,7 @@ class Publisher:
     def publish(self, rows):
         """Queue one record per row; never raises, never waits for delivery.
 
+        A hung registry or QuestDB costs at most a few seconds (see the module docstring).
         Problems are logged as one line per call with counts, never one line per record.
 
         Args:
