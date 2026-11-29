@@ -103,6 +103,9 @@ def shadow_ddl(table):
 
 # classify() verdict: not the record's fault, so retry the same batch and commit nothing.
 TRANSIENT = "transient"
+# The registry's error code for "schema (by id) not found": the only registry answer that is
+# the record's fault. Every other registry error, other 404s included, is ours.
+SCHEMA_NOT_FOUND = 40403
 
 
 def classify(exc):
@@ -133,7 +136,7 @@ def classify(exc):
         status = exc.response.status_code if exc.response is not None else None
         return deadletter.SINK_REJECTED if status == 400 else TRANSIENT
     if isinstance(exc, SchemaRegistryError):
-        return deadletter.UNKNOWN_SCHEMA_ID if exc.http_status_code == 404 else TRANSIENT
+        return deadletter.UNKNOWN_SCHEMA_ID if exc.error_code == SCHEMA_NOT_FOUND else TRANSIENT
     if isinstance(exc, requests.RequestException):
         return TRANSIENT
     # Decoding is a function of the bytes alone once the registry has answered: whatever

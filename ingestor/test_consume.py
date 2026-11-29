@@ -67,6 +67,11 @@ def _http_error(status):
         httpx2.ConnectError("registry refused"),
         SchemaRegistryError(500, 50001, "backend down"),
         SchemaRegistryError(401, 40101, "unauthorized"),
+        # Other 404s say the registry is misconfigured or missing a subject (ours to fix),
+        # not that the record names a schema that was never issued.
+        SchemaRegistryError(404, 40401, "Subject 'bus-positions-value' not found."),
+        SchemaRegistryError(404, 40402, "Version 7 not found."),
+        SchemaRegistryError(404, -1, "404 page not found"),
         deadletter.DeadLettersNotRecorded("1 dead letter undelivered"),
     ],
 )
