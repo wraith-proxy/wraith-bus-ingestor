@@ -70,7 +70,6 @@ class FakeHttp:
 @pytest.fixture
 def poll(monkeypatch):
     """A function running one ingest() over a feed body: (result, posted ILP bodies)."""
-    pytest.importorskip("confluent_kafka", reason="the `stream` extra is not installed")
     monkeypatch.setenv("BODS_API_KEY", "not-a-key")
     monkeypatch.setenv("QUESTDB_URL", "http://questdb.invalid")
     ingest = importlib.import_module("ingest")
