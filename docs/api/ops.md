@@ -1132,7 +1132,7 @@ Check the SQL line counts against the baseline, or rewrite it with --update.
 
 Compare the stream's shadow table with the live table, per hour of record time.
 
-    python3 ops/stream_compare.py [--hours 6] [--tolerance 0.005] [--questdb URL]
+    python3 ops/stream_compare.py [--since ISO8601] [--hours 6] [--tolerance 0.005] [--questdb URL]
 
 The two tables count differently, so the comparison is on what both can agree on. The
 shadow's designated timestamp is the record time (SIRI RecordedAtTime), and a record the
@@ -1140,7 +1140,13 @@ feed repeats across polls collapses to one row there (dedup on timestamp, operat
 The live table stamps each row with its receive time and keeps one row per poll. So per
 hour of record time: live = distinct (operator, bus_id, recorded_at) in bus_positions,
 shadow = rows in bus_positions_stream. The window is the last full hours ending 10 minutes
-ago (late records have arrived), and only hours after the stream's first record count.
+ago (late records have arrived).
+
+When the stream started inside the window, pass its start as --since: only hours that start
+at or after it are compared, so a partial first hour never counts. The start cannot be
+inferred from the shadow's oldest record time (min(timestamp)): the feed keeps republishing
+stale buses, whose record times predate the stream by hours or days, so that minimum lies
+well before the real start and the partial hours after it would be compared and fail.
 
 Exit 0 when every compared hour is within the tolerance (default 0.5 %), 1 otherwise (and
 when there is no hour to compare yet), 2 when QuestDB cannot be queried. Read-only: this
@@ -1216,21 +1222,40 @@ The last `hours` full hours of record time that have had time to settle.
 
   (start, end) hour boundaries, end exclusive.
 
+<a id="stream_compare.parse_since"></a>
+
+### parse\_since
+
+```python
+def parse_since(text)
+```
+
+The stream's start, from ISO 8601 text; read as UTC when it carries no offset.
+
+**Arguments**:
+
+- `text` - E.g. "2026-11-29T09:30" or "2026-11-29T09:30:00+00:00".
+  
+
+**Returns**:
+
+  An aware datetime.
+
 <a id="stream_compare.compare"></a>
 
 ### compare
 
 ```python
-def compare(live, shadow, stream_start, tolerance=TOLERANCE)
+def compare(live, shadow, since=None, tolerance=TOLERANCE)
 ```
 
-Compare per-hour counts; hours before the stream's first full hour are skipped.
+Compare per-hour counts, only for hours that start at or after `since`.
 
 **Arguments**:
 
 - `live` - Hour start -> distinct live Position reports.
 - `shadow` - Hour start -> shadow rows (an absent hour counts as 0).
-- `stream_start` - Record time of the shadow's first row, or None when it is empty.
+- `since` - When the stream started (aware), or None to compare every hour given.
 - `tolerance` - Largest allowed |shadow - live| / live.
   
 
@@ -1265,7 +1290,7 @@ Render a comparison as a table and a verdict line.
 def counts(questdb, start, end, shadow_table=SHADOW_TABLE)
 ```
 
-Read the per-hour counts and the stream's start from QuestDB.
+Read the per-hour counts from QuestDB.
 
 One live query per hour, so QuestDB holds one hour's distinct set at a time.
 
@@ -1279,7 +1304,7 @@ One live query per hour, so QuestDB holds one hour's distinct set at a time.
 
 **Returns**:
 
-  (live, shadow, stream_start) as compare() takes them.
+  (live, shadow) as compare() takes them.
 
 <a id="stream_compare.main"></a>
 
