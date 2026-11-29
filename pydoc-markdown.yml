@@ -15,7 +15,7 @@ loaders:
   # Ops
   - type: python
     search_path: [ops]
-    modules: [compile_metrics, cutover_compare, incident, publish_marts_state, ready_gate, salvage_legacy_archive, sla_check, sql_ratchet]
+    modules: [compile_metrics, cutover_compare, incident, publish_marts_state, ready_gate, salvage_legacy_archive, schema_gate, sla_check, sql_ratchet]
   # Contracts
   - type: python
     search_path: [contracts]
@@ -92,6 +92,8 @@ renderer:
         - 'ready_gate.*'
         - 'salvage_legacy_archive'
         - 'salvage_legacy_archive.*'
+        - 'schema_gate'
+        - 'schema_gate.*'
         - 'sla_check'
         - 'sla_check.*'
         - 'sql_ratchet'
