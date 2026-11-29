@@ -7,7 +7,7 @@ row/line split (#103): the bus_positions write path must stay byte-identical.
 import xml.etree.ElementTree as ET
 
 import pytest
-from positions import NS, from_activity, to_ilp
+from positions import NS, from_activity, ilp_line, parse_record_key, record_key, to_ilp
 
 SIRI = "http://www.siri.org.uk/siri"
 
@@ -169,3 +169,35 @@ def test_a_null_bearing_from_the_stream_is_left_out_not_written_as_none():
     row = dict(from_activity(MINIMAL), bearing=None)
 
     assert to_ilp(row) == "bus_positions,bus_id=A1,line=1 lat=53.0,lon=-1.5"
+
+
+def test_ilp_line_quotes_strings_marks_integers_and_leaves_out_absent_values():
+    line = ilp_line(
+        "t",
+        [("stage", "consume"), ("operator", None), ("topic", "bus-positions")],
+        [("detail", 'say "hi" \\ bye'), ("kafka_offset", 7), ("lat", 52.25), ("gone", None)],
+    )
+
+    assert line == (
+        't,stage=consume,topic=bus-positions detail="say \\"hi\\" \\\\ bye",'
+        "kafka_offset=7i,lat=52.25"
+    )
+
+
+def test_ilp_line_ends_with_the_designated_timestamp_when_given():
+    assert ilp_line("t", [("a", "x")], [("n", 1)], ts_ns=5) == "t,a=x n=1i 5"
+
+
+def test_record_key_is_operator_and_bus_id_and_parses_back():
+    assert record_key({"operator": "SCCM", "bus_id": "19622"}) == "SCCM:19622"
+    assert record_key({"operator": None, "bus_id": "19622"}) == ":19622"
+    assert parse_record_key(b"SCCM:19622") == ("SCCM", "19622")
+    assert parse_record_key(b":19622") == (None, "19622")
+
+
+@pytest.mark.parametrize(
+    ("key", "parts"),
+    [(None, (None, None)), (b"", (None, None)), (b"no-colon", ("no-colon", None))],
+)
+def test_a_key_from_outside_parses_without_raising(key, parts):
+    assert parse_record_key(key) == parts

@@ -29,6 +29,7 @@ import re
 from dataclasses import dataclass
 
 import requests
+from positions import esc_tag, ilp_line, parse_record_key, record_key
 from questdb_http import ensure_table
 
 log = logging.getLogger("deadletter")
@@ -130,14 +131,13 @@ class DeadLetter:
         Returns:
             The DeadLetter, its value the row as UTF-8 JSON.
         """
-        operator, bus_id = row.get("operator"), row.get("bus_id")
         return cls(
             reason,
             error,
             json.dumps(row, default=str).encode(),
-            f"{operator or ''}:{bus_id}".encode(),
-            operator,
-            bus_id,
+            record_key(row).encode(),
+            row["operator"],
+            row["bus_id"],
             topic,
         )
 
@@ -154,10 +154,7 @@ class DeadLetter:
             The DeadLetter, its value the original bytes.
         """
         key = msg.key()
-        operator = bus_id = None
-        if key:
-            op, _, bus = key.decode("utf-8", "replace").partition(":")
-            operator, bus_id = op or None, bus or None
+        operator, bus_id = parse_record_key(key)
         return cls(
             reason,
             error,
@@ -179,14 +176,20 @@ def _detail(error):
     return text[:DETAIL_MAX]
 
 
+# Free text from outside (a garbage record's key, an exception message) is made safe here,
+# before the line is built with positions' shared escaping: a newline would end the ILP row
+# early, and a backslash in a tag would escape the separator after it. QuestDB would refuse
+# the whole write, and at the consume stage that would jam the stream.
+
+
 def _symbol(value):
-    """An ILP tag value: no whitespace, separators, quotes or escapes; bounded length."""
-    return re.sub(r'[\s,="\\]', "_", str(value))[:100] if value else None
+    """A tag value from outside text: one word, bounded length, None when empty."""
+    return esc_tag(re.sub(r"[\s\\]", " ", str(value)))[:100] if value else None
 
 
-def _string(value):
-    """An ILP string field value: one line, quotes and backslashes escaped."""
-    return re.sub(r"[\r\n]", " ", value).replace("\\", "\\\\").replace('"', '\\"')
+def _one_line(text):
+    """A string field value from outside text: one line."""
+    return re.sub(r"[\r\n]", " ", text)
 
 
 class DeadLetters:
@@ -326,20 +329,19 @@ class DeadLetters:
         ]
 
     def _ilp(self, letter):
-        tags = [f"stage={self.stage}", f"reason={_symbol(letter.reason)}"]
-        for name, value in (
-            ("operator", letter.operator),
-            ("bus_id", letter.bus_id),
-            ("topic", letter.topic),
-        ):
-            if _symbol(value):
-                tags.append(f"{name}={_symbol(value)}")
-        fields = [f'detail="{_string(_detail(letter.error))}"']
-        if letter.partition is not None:
-            fields.append(f"kafka_partition={letter.partition}i")
-        if letter.offset is not None:
-            fields.append(f"kafka_offset={letter.offset}i")
-        return f"{self.table}," + ",".join(tags) + " " + ",".join(fields)
+        tags = [
+            ("stage", self.stage),
+            ("reason", letter.reason),
+            ("operator", _symbol(letter.operator)),
+            ("bus_id", _symbol(letter.bus_id)),
+            ("topic", _symbol(letter.topic)),
+        ]
+        fields = [
+            ("detail", _one_line(_detail(letter.error))),
+            ("kafka_partition", letter.partition),
+            ("kafka_offset", letter.offset),
+        ]
+        return ilp_line(self.table, tags, fields)
 
     def _on_delivery(self, err, msg):
         if err is not None:

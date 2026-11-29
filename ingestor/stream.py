@@ -26,6 +26,7 @@ import os
 from dataclasses import dataclass
 
 from deadletter import PRODUCE, SERIALISE_FAILED, DeadLetter, DeadLetters
+from positions import record_key
 
 # confluent_kafka (the `stream` extra) is imported only where a publisher is actually built
 # or used, so the ingestor imports and runs without it when KAFKA_BOOTSTRAP is unset.
@@ -175,7 +176,7 @@ class Publisher:
             try:
                 self._producer.produce(
                     self._topic,
-                    key=f"{row['operator'] or ''}:{row['bus_id']}".encode(),
+                    key=record_key(row).encode(),
                     value=value,
                     on_delivery=self._on_delivery,
                 )

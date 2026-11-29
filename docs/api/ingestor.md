@@ -546,7 +546,9 @@ Position reports: one SIRI VehicleActivity as a row, and a row as one ILP line.
 A row is a plain dict holding exactly what lands in the bus_positions columns, with None for
 an absent value. Both writers use it: the ingestor's direct write to bus_positions and the
 stream consumer's write to the shadow table (ADR-0012), so the two can only differ in the
-table name and the timestamp. Pure: no environment reads, no I/O.
+table name and the timestamp. The stream's record key and every ILP line the ingestor
+image writes (dead letters included) are built here too, so there is one escaping rule set.
+Pure: no environment reads, no I/O.
 
 <a id="positions.clean"></a>
 
@@ -672,6 +674,36 @@ One Position report row per VehicleActivity.
 - `TypeError` - Latitude or longitude is missing or has no text.
 - `ValueError` - Latitude or longitude is not a number.
 
+<a id="positions.ilp_line"></a>
+
+### ilp\_line
+
+```python
+def ilp_line(table, tags, fields, ts_ns=None)
+```
+
+One ILP line from its parts; a None value leaves its tag or field out.
+
+**Arguments**:
+
+- `table` - The measurement (table) to write to.
+- `tags` - (name, value) pairs, written as given: each value must already be safe as an
+  ILP tag (clean or esc_tag).
+- `fields` - (name, value) pairs, written by type: a str quoted (esc_str), an int with
+  ILP's integer suffix, a float as Python prints it.
+- `ts_ns` - Designated timestamp in nanoseconds, or None to let QuestDB stamp the row
+  with its receive time.
+  
+
+**Returns**:
+
+  The ILP line, without a trailing newline.
+  
+
+**Raises**:
+
+- `TypeError` - A field value is none of str, int or float.
+
 <a id="positions.to_ilp"></a>
 
 ### to\_ilp
@@ -693,6 +725,45 @@ One ILP line for a row.
 **Returns**:
 
   The ILP line, without a trailing newline.
+
+<a id="positions.record_key"></a>
+
+### record\_key
+
+```python
+def record_key(row)
+```
+
+The stream's record key for a row: operator and bus id (bus ids repeat across operators).
+
+**Arguments**:
+
+- `row` - A Position report row.
+  
+
+**Returns**:
+
+  "operator:bus_id", the operator empty when unknown.
+
+<a id="positions.parse_record_key"></a>
+
+### parse\_record\_key
+
+```python
+def parse_record_key(key)
+```
+
+Operator and bus id back from a record key's bytes, whatever those bytes are.
+
+**Arguments**:
+
+- `key` - The key as consumed, or None. Not necessarily one record_key made: a garbage
+  record's key is arbitrary bytes.
+  
+
+**Returns**:
+
+  (operator, bus_id), each None when absent or empty.
 
 <a id="questdb_http"></a>
 

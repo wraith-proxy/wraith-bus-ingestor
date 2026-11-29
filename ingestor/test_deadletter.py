@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from deadletter import PRODUCE, SERIALISE_FAILED, DeadLetter, DeadLetters
+from deadletter import CONSUME, CORRUPT_BYTES, PRODUCE, SERIALISE_FAILED, DeadLetter, DeadLetters
 
 ROW = {"bus_id": "T1", "operator": "TEST", "recorded_at": None}
 
@@ -25,6 +25,9 @@ class StubProducer:
         self.produced.append((topic, kwargs))
 
     def poll(self, timeout):
+        return 0
+
+    def flush(self, timeout):
         return 0
 
 
@@ -110,3 +113,28 @@ def test_a_hung_questdb_costs_the_produce_stage_a_bounded_wait():
         elapsed = time.monotonic() - started
 
     assert elapsed < 3.0, f"recording took {elapsed:.1f}s against a hung QuestDB"
+
+
+def test_free_text_from_outside_never_breaks_the_dead_letters_ilp_line(questdb):
+    # A garbage record's key and an exception message are arbitrary text: a newline would
+    # end the ILP row early, and QuestDB's 400 would jam the consume stage.
+    letters = DeadLetters(CONSUME, StubProducer(), questdb.url, table="dl")
+    letter = DeadLetter(
+        CORRUPT_BYTES,
+        ValueError('line one\nline "two"'),
+        b"garbage",
+        b"OP\nX\\:B1",
+        "OP\nX\\",
+        "B1",
+        "t",
+        partition=0,
+        offset=7,
+    )
+
+    letters.record([letter])
+
+    (body,) = [query for kind, query in questdb.requests if kind == "write"]
+    assert body == (
+        "dl,stage=consume,reason=corrupt_bytes,operator=OP_X_,bus_id=B1,topic=t "
+        'detail="ValueError: line one line \\"two\\"",kafka_partition=0i,kafka_offset=7i\n'
+    )

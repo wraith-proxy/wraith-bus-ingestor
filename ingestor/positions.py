@@ -3,7 +3,9 @@
 A row is a plain dict holding exactly what lands in the bus_positions columns, with None for
 an absent value. Both writers use it: the ingestor's direct write to bus_positions and the
 stream consumer's write to the shadow table (ADR-0012), so the two can only differ in the
-table name and the timestamp. Pure: no environment reads, no I/O.
+table name and the timestamp. The stream's record key and every ILP line the ingestor
+image writes (dead letters included) are built here too, so there is one escaping rule set.
+Pure: no environment reads, no I/O.
 """
 
 from datetime import datetime
@@ -136,6 +138,40 @@ def from_activity(v):
     return row
 
 
+def _ilp_field(name, value):
+    if isinstance(value, str):
+        return f'{name}="{esc_str(value)}"'
+    if isinstance(value, int) and not isinstance(value, bool):
+        return f"{name}={value}i"
+    if isinstance(value, float):
+        return f"{name}={value}"
+    raise TypeError(f"no ILP field type for {name}={value!r}")
+
+
+def ilp_line(table, tags, fields, ts_ns=None):
+    """One ILP line from its parts; a None value leaves its tag or field out.
+
+    Args:
+        table: The measurement (table) to write to.
+        tags: (name, value) pairs, written as given: each value must already be safe as an
+            ILP tag (clean or esc_tag).
+        fields: (name, value) pairs, written by type: a str quoted (esc_str), an int with
+            ILP's integer suffix, a float as Python prints it.
+        ts_ns: Designated timestamp in nanoseconds, or None to let QuestDB stamp the row
+            with its receive time.
+
+    Returns:
+        The ILP line, without a trailing newline.
+
+    Raises:
+        TypeError: A field value is none of str, int or float.
+    """
+    tag_part = "".join(f",{name}={value}" for name, value in tags if value is not None)
+    field_part = ",".join(_ilp_field(name, value) for name, value in fields if value is not None)
+    line = f"{table}{tag_part} {field_part}"
+    return line if ts_ns is None else f"{line} {ts_ns}"
+
+
 def to_ilp(row, table="bus_positions", ts_ns=None):
     """One ILP line for a row.
 
@@ -148,20 +184,37 @@ def to_ilp(row, table="bus_positions", ts_ns=None):
     Returns:
         The ILP line, without a trailing newline.
     """
-    tags = [f"bus_id={row['bus_id']}", f"line={row['line']}"]
-    for name, _ in TAG_FIELDS:
-        if row[name]:
-            tags.append(f"{name}={esc_tag(row[name])}")
+    tags = [("bus_id", row["bus_id"]), ("line", row["line"])]
+    tags += [(name, esc_tag(row[name])) for name, _ in TAG_FIELDS if row[name]]
+    fields = [("lat", row["lat"]), ("lon", row["lon"]), ("bearing", row["bearing"])]
+    fields += [(name, row[name]) for name, _ in STRING_FIELDS if row[name]]
+    fields += [(name, row[name]) for name, _ in TIME_FIELDS]
+    return ilp_line(table, tags, fields, ts_ns)
 
-    fields = [f"lat={row['lat']}", f"lon={row['lon']}"]
-    if row["bearing"] is not None:
-        fields.append(f"bearing={row['bearing']}")
-    for name, _ in STRING_FIELDS:
-        if row[name]:
-            fields.append(f'{name}="{esc_str(row[name])}"')
-    for name, _ in TIME_FIELDS:
-        if row[name] is not None:
-            fields.append(f"{name}={row[name]}i")
 
-    line = f"{table}," + ",".join(tags) + " " + ",".join(fields)
-    return line if ts_ns is None else f"{line} {ts_ns}"
+def record_key(row):
+    """The stream's record key for a row: operator and bus id (bus ids repeat across operators).
+
+    Args:
+        row: A Position report row.
+
+    Returns:
+        "operator:bus_id", the operator empty when unknown.
+    """
+    return f"{row['operator'] or ''}:{row['bus_id']}"
+
+
+def parse_record_key(key):
+    """Operator and bus id back from a record key's bytes, whatever those bytes are.
+
+    Args:
+        key: The key as consumed, or None. Not necessarily one record_key made: a garbage
+            record's key is arbitrary bytes.
+
+    Returns:
+        (operator, bus_id), each None when absent or empty.
+    """
+    if not key:
+        return None, None
+    operator, _, bus_id = key.decode("utf-8", "replace").partition(":")
+    return operator or None, bus_id or None
