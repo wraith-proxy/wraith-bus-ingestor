@@ -81,6 +81,7 @@ nav:
       - "0009 - fast nightly build": adr/0009-fast-nightly-build.md
       - "0010 - eta from daily statistics & 3-day hot window": adr/0010-eta-from-daily-statistics-and-3-day-hot-window.md
       - "0011 - contract-first dbt": adr/0011-contract-first-dbt.md
+      - "0012 - streaming side channel on redpanda": adr/0012-streaming-side-channel-on-redpanda.md
       - "Spikes": adr/spikes.md
   - Python API:
       - Overview: api/index.md
