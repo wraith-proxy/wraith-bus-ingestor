@@ -29,6 +29,10 @@ jobs:
           ./bin/run_tests.sh --no-venv
         env:
           PYTHONPATH: .
+          # The live stream tests (ops/test_schema_gate.py) reach Redpanda through its loopback
+          # host ports: this job container runs on the host network, not ghost-net (#89).
+          SCHEMA_REGISTRY_URL: http://127.0.0.1:18081
+          KAFKA_BOOTSTRAP: 127.0.0.1:19092
       - name: Python API reference in sync
         # docs/api/*.md are generated from the docstrings and committed so the nav
         # works without a build. Regenerate; any difference (or a missing/untracked page)

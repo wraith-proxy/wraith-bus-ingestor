@@ -948,3 +948,40 @@ compose ps`.**
 The one-off weekend switch to the contract-first project, `ops/cutover.sh`, with its
 rollback and the limit on it (lossless only within `EXTRACT_DAYS=4`), is in
 [the cutover runbook](runbook-cutover.md).
+
+## Streaming side channel
+
+A single-node Redpanda (`redpanda` in `docker-compose.yml`, container `ghost-redpanda`)
+carries Position reports alongside the direct write to `bus_positions`, which stays the
+system of record ([ADR-0012](adr/0012-streaming-side-channel-on-redpanda.md)). One core,
+`--memory=1G` inside a 1300m cap, data in the `redpanda_data` named volume.
+
+| What | ghost-net | Host (loopback only) |
+| --- | --- | --- |
+| Kafka API | `redpanda:9092` | `127.0.0.1:19092` |
+| Schema registry | `http://redpanda:8081` | `http://127.0.0.1:18081` |
+| Admin API, metrics | `redpanda:9644` | `127.0.0.1:19644` |
+
+Set it up, or check it, after the container is up (idempotent, no sudo; log under
+`ops/logs/stream-setup-<UTC>/`):
+
+```bash
+ops/stream_setup.sh --check   # preflight, changes nothing
+ops/stream_setup.sh           # topics bus-positions + bus-positions-dlq, then the gate
+```
+
+The **register gate**, `ops/schema_gate.py`, is the only way a schema reaches the subject
+`bus-positions-value`: the producer never auto-registers. It refuses a schema that has
+drifted from its contract (exit 2), sets the subject to BACKWARD, refuses a schema the
+registry finds incompatible (exit 1, nothing registered), then registers. After a contract
+change: `python3 contracts/avsc.py run`, commit, then `python3 ops/schema_gate.py`
+(`--check-only` to check without registering).
+
+`rpk` from the host, through the container:
+
+```bash
+docker exec -it ghost-redpanda rpk cluster info
+docker exec -it ghost-redpanda rpk topic list
+docker exec -it ghost-redpanda rpk group describe bus-positions-shadow-sink
+docker exec -it ghost-redpanda rpk topic consume bus-positions -n 1
+```

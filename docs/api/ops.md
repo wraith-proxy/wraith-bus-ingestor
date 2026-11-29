@@ -674,6 +674,101 @@ Salvage the given days, or every old-layout day when none are given.
 
 - `days` - Day names (YYYY-MM-DD) to salvage; empty or None means all.
 
+<a id="schema_gate"></a>
+
+## schema\_gate
+
+The manual register gate: the only way a schema reaches the stream's registry subject.
+
+The producer never auto-registers (ADR-0012), so a schema change goes live only through
+here, in this order:
+
+1. the schema file must still match the contract it is generated from
+   (`contracts/avsc.py check`); a drifted file is refused before any registry call;
+2. the subject is set to BACKWARD, so a consumer on the new schema can read every
+   record already on the topic;
+3. when the subject already has versions, the registry checks the new schema against
+   the latest one; an incompatible schema is refused and nothing is registered;
+4. unless `--check-only`, the schema is registered (an identical one is a no-op that
+   returns the existing version).
+
+    python3 ops/schema_gate.py                # check, then register
+    python3 ops/schema_gate.py --check-only   # check, register nothing
+
+Exit codes: 0 compatible (and registered), 1 incompatible, 2 schema drifted from its
+contract, 3 registry unreachable or erroring.
+
+<a id="schema_gate.GateResult"></a>
+
+### GateResult
+
+```python
+@dataclass
+class GateResult()
+```
+
+What the gate decided for one schema.
+
+**Attributes**:
+
+- `compatible` - True when the registry accepts the schema under BACKWARD (always
+  True for a subject's first version).
+- `registered_version` - The subject version now holding the schema, or None when
+  nothing was registered (incompatible, or a check-only run).
+- `messages` - Human-readable lines: the registry's reasons on a refusal, the
+  schema id and version on a registration.
+
+<a id="schema_gate.gate"></a>
+
+### gate
+
+```python
+def gate(registry_url, subject, schema_str, *, register=True)
+```
+
+Set BACKWARD on a subject, check a schema against it, and register it.
+
+Checks only compatibility; the contract-drift check belongs to the schema file and
+runs in main() before this is ever called.
+
+**Arguments**:
+
+- `registry_url` - Base URL of the schema registry.
+- `subject` - Registry subject, e.g. "bus-positions-value".
+- `schema_str` - The Avro schema as JSON text.
+- `register` - False to check without registering.
+  
+
+**Returns**:
+
+  The gate's decision. Nothing is registered when it is incompatible.
+  
+
+**Raises**:
+
+- `requests.RequestException` - The registry is unreachable or answers with an error
+  other than "no such subject".
+
+<a id="schema_gate.main"></a>
+
+### main
+
+```python
+def main(argv)
+```
+
+Command-line entry point: drift check, then gate().
+
+**Arguments**:
+
+- `argv` - Command-line arguments, without the program name.
+  
+
+**Returns**:
+
+  Process exit code: 0 compatible, 1 incompatible, 2 drifted from the contract,
+  3 registry unreachable or erroring.
+
 <a id="sla_check"></a>
 
 ## sla\_check

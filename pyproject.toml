@@ -178,6 +178,9 @@ addopts = [
     "--cov-report=term-missing",
     "--tb=short",
     "--strict-markers",
+    # Print every skip's reason: a live test that skips (registry unreachable) must be
+    # visible in the CI log, not a silent pass.
+    "-rs",
 ]
 pythonpath = ["backend", "archiver", "ops"]
 testpaths = ["backend", "archiver", "ops", "tests"]
