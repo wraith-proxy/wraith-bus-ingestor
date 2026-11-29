@@ -275,7 +275,9 @@ waiting: writing is best effort, never raises and never waits for the broker, th
 created once per process, and each QuestDB call gives up after 2 s, so a dead letter costs
 a poll a few seconds at worst. At the consume stage the offset is committed past a dead
 letter only once it is durably recorded, so a failure to record raises and the consumer
-retries the batch.
+retries the batch. That makes dead letters at least once on the DLQ topic: a transient
+table failure after the topic flush retries the batch, so the topic can carry duplicates;
+the table side is a plain append.
 
 Environment (read by DeadLetters.from_env):
     STREAM_DLQ_TOPIC: DLQ topic (default bus-positions-dlq).
