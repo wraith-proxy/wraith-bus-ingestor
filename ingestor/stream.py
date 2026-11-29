@@ -7,11 +7,15 @@ the background) and, when KAFKA_BOOTSTRAP is unset, does nothing at all.
 
 Records are Avro, serialised against the schema already registered for the topic's subject
 (ops/schema_gate.py registers it; this client never does), keyed by operator and bus id.
+A row that cannot be serialised because of its own values (no record time, say) becomes a
+produce-stage dead letter (ingestor/deadletter.py), recorded best effort.
 
 Environment:
     KAFKA_BOOTSTRAP: Broker bootstrap servers; unset disables publishing.
     SCHEMA_REGISTRY_URL: Schema registry base URL (default: the loopback host port).
     STREAM_TOPIC: Topic to publish to (default bus-positions).
+    QUESTDB_URL: QuestDB HTTP base URL, for the dead-letter table (required when enabled).
+    STREAM_DLQ_TOPIC, STREAM_DLQ_TABLE: see ingestor/deadletter.py.
 """
 
 import logging
@@ -21,7 +25,13 @@ from dataclasses import dataclass
 from confluent_kafka import Producer
 from confluent_kafka.schema_registry import SchemaRegistryClient
 from confluent_kafka.schema_registry.avro import AvroSerializer
-from confluent_kafka.serialization import MessageField, SerializationContext, StringSerializer
+from confluent_kafka.serialization import (
+    MessageField,
+    SerializationContext,
+    SerializationError,
+    StringSerializer,
+)
+from deadletter import PRODUCE, SERIALISE_FAILED, DeadLetter, DeadLetters
 
 log = logging.getLogger("stream")
 
@@ -51,7 +61,8 @@ class PublishStats:
 
     Attributes:
         queued: Records handed to the producer for delivery.
-        invalid: Rows that could not be serialised because of their own values.
+        invalid: Rows that could not be serialised because of their own values, set
+            aside as produce-stage dead letters.
         dropped: Rows given up on because the registry or the producer queue was not
             available (broker or registry trouble, not the row's fault).
         delivery_failed: Earlier records reported undeliverable since the previous call.
@@ -69,17 +80,19 @@ class Publisher:
     Build it with Publisher.from_env(). A disabled publisher accepts rows and does nothing.
     """
 
-    def __init__(self, producer=None, serialise=None, topic=DEFAULT_TOPIC):
+    def __init__(self, producer=None, serialise=None, topic=DEFAULT_TOPIC, dead_letters=None):
         """Wrap a producer and a value serialiser, or neither for a disabled publisher.
 
         Args:
             producer: A confluent_kafka Producer, or None to disable publishing.
             serialise: Value serialiser, called as serialise(row, SerializationContext).
             topic: Topic to publish to.
+            dead_letters: Produce-stage deadletter.DeadLetters (required with a producer).
         """
         self._producer = producer
         self._serialise = serialise
         self._topic = topic
+        self._dead_letters = dead_letters
         self._key = StringSerializer("utf_8")
         self._ctx = SerializationContext(topic, MessageField.VALUE)
         self._delivery_failed = 0
@@ -107,8 +120,16 @@ class Publisher:
         )
         topic = env.get("STREAM_TOPIC", DEFAULT_TOPIC)
         producer = Producer({"bootstrap.servers": bootstrap, **PRODUCER_CONF})
+        dead_letters = DeadLetters.from_env(PRODUCE, producer, env)
+        try:
+            dead_letters.ensure_table()
+        except Exception as exc:
+            # Not fatal: the ingestor must start without QuestDB's DDL; the first dead
+            # letter tries again.
+            log.warning("Dead-letter table not created yet (%s: %s)", exc.__class__.__name__, exc)
         log.info("Stream publishing to %s on %s", topic, bootstrap)
-        return cls(producer, AvroSerializer(registry, None, conf=SERIALIZER_CONF), topic)
+        serialise = AvroSerializer(registry, None, conf=SERIALIZER_CONF)
+        return cls(producer, serialise, topic, dead_letters)
 
     @property
     def enabled(self):
@@ -128,13 +149,15 @@ class Publisher:
         """
         if not self.enabled:
             return PublishStats()
-        queued = invalid = dropped = 0
+        queued = dropped = 0
+        letters = []
         first_error = None
         for i, row in enumerate(rows):
             try:
                 value = self._serialise(row, self._ctx)
-            except (TypeError, ValueError) as exc:
-                invalid += self._invalid(row, exc)
+            except (TypeError, ValueError, SerializationError) as exc:
+                # The row's own values do not fit the schema: no retry can help.
+                letters.append(DeadLetter.produced(row, self._topic, SERIALISE_FAILED, exc))
                 first_error = first_error or exc
                 continue
             except Exception as exc:
@@ -154,8 +177,9 @@ class Publisher:
             except Exception as exc:  # BufferError (queue full) or KafkaException
                 dropped += 1
                 first_error = first_error or exc
+        self._dead_letters.record(letters)  # best effort: never raises, never waits
         self._producer.poll(0)  # run delivery callbacks for earlier records; never blocks
-        stats = PublishStats(queued, invalid, dropped, self._take_delivery_failures())
+        stats = PublishStats(queued, len(letters), dropped, self._take_delivery_failures())
         self._log(stats, first_error)
         return stats
 
@@ -176,10 +200,6 @@ class Publisher:
         if remaining or failed:
             log.warning("Stream close: %d undelivered, %d delivery failures", remaining, failed)
         return remaining + failed
-
-    def _invalid(self, row, exc):
-        """The one place a row that cannot be serialised goes; #104 makes it a dead letter."""
-        return 1
 
     def _on_delivery(self, err, msg):
         if err is not None:

@@ -124,6 +124,8 @@ def test_every_public_module_is_in_the_api_config():
         f
         for f in files
         if not Path(f).name.startswith("test_")
+        # pytest's fixture files are test infrastructure, not API.
+        and Path(f).name != "conftest.py"
         and "tests" not in Path(f).parts
         and "dbt_packages" not in Path(f).parts
     }

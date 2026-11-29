@@ -344,3 +344,52 @@ groups:
             the abandoned dbt v2 alpha (DuckDB storage version 999) and the
             API reported `unreadable` the whole time (see docs/ROADMAP.md
             "Known issues", the ADR-0005 aftermath paragraph).
+
+      - uid: wraith-stream-dead-letters
+        title: stream dead letters
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: questdb
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              refId: A
+              format: table
+              rawQuery: true
+              rawSql: >-
+                select count() from stream_dead_letters
+                where timestamp > dateadd('m', -15, now())
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+        # Unlike wraith-feed-stale, NoData is not an outage here: the table is
+        # created by the first producer or consumer start, and an empty one is
+        # the healthy state. A query that errors still alerts.
+        noDataState: OK
+        execErrState: Alerting
+        # One dead letter is worth knowing about at once; there is no flapping
+        # to ride out, because each one stays set aside until redriven.
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: Records were set aside as stream dead letters in the last 15 minutes.
+          description: >-
+            The streaming side channel (ADR-0012) found records it can never
+            process: bytes that will not decode, a schema id the registry never
+            issued, or a value QuestDB refuses (consume stage), or a Position
+            report that will not serialise (produce stage). The stream moved on
+            past them and bus_positions is unaffected. See the "Stream dead
+            letters" row on the Wraith Bus Platform dashboard for operator,
+            stage and reason; the raw records wait in bus-positions-dlq for a
+            redrive.

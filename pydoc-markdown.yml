@@ -31,7 +31,7 @@ loaders:
   # Ingestor
   - type: python
     search_path: [ingestor]
-    modules: [consume, ingest, positions, stream]
+    modules: [consume, deadletter, ingest, positions, stream]
   # dbt scripts
   - type: python
     search_path: [dbt]
@@ -126,6 +126,8 @@ renderer:
       contents:
         - 'consume'
         - 'consume.*'
+        - 'deadletter'
+        - 'deadletter.*'
         - 'ingest'
         - 'ingest.*'
         - 'positions'

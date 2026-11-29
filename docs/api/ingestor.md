@@ -10,8 +10,12 @@ The ghost-stream-consumer process (ADR-0012). At-least-once: a batch's offsets a
 only after QuestDB has accepted the batch, and a replayed batch is harmless because the
 shadow table deduplicates on (timestamp, operator, bus_id), with the record time (SIRI
 RecordedAtTime) as its designated timestamp. A transient failure (QuestDB or the registry
-unreachable) retries the same batch with backoff and commits nothing; anything else crashes
-the process, and the restart policy brings it back at the last committed offset.
+unreachable) retries the same batch with backoff and commits nothing. A record that can
+never be processed (bytes that will not decode, a schema id the registry never issued, a
+value QuestDB refuses) becomes a dead letter (ingestor/deadletter.py), durably recorded
+before the offset is committed past it, so one poison pill never jams the stream. Anything
+else crashes the process, and the restart policy brings it back at the last committed
+offset.
 
 Environment:
     KAFKA_BOOTSTRAP: Broker bootstrap servers (required).
@@ -20,6 +24,7 @@ Environment:
     STREAM_TOPIC: Topic to consume (default bus-positions).
     STREAM_GROUP: Consumer group (default bus-positions-shadow-sink).
     STREAM_TABLE: Shadow table (default bus_positions_stream).
+    STREAM_DLQ_TOPIC, STREAM_DLQ_TABLE: see ingestor/deadletter.py.
 
 <a id="consume.shadow_ddl"></a>
 
@@ -29,7 +34,7 @@ Environment:
 def shadow_ddl(table)
 ```
 
-The CREATE TABLE for a shadow table.
+The CREATE TABLE for a shadow table, its TTL included.
 
 Pre-created rather than left to ILP auto-create, which would make a table without dedup
 and with inferred (DOUBLE, not FLOAT) column types (research `90`).
@@ -43,25 +48,31 @@ and with inferred (DOUBLE, not FLOAT) column types (research `90`).
 
   The idempotent DDL statement.
 
-<a id="consume.is_transient"></a>
+<a id="consume.classify"></a>
 
-### is\_transient
+### classify
 
 ```python
-def is_transient(exc)
+def classify(exc)
 ```
 
-Whether a failure is worth retrying unchanged: the sink or the registry is away.
+What a failure to decode or write a record means: retry, or which dead letter.
+
+The one place the consumer decides between waiting and setting a record aside. Anything
+that is the sink's or the registry's doing (unreachable, 5xx, or a misconfiguration
+such as a wrong URL or credentials) is transient, so a good record is never
+dead-lettered for our own fault. What remains is the record's own: QuestDB's 400,
+a schema id the registry has never issued, or bytes that will not decode.
 
 **Arguments**:
 
-- `exc` - The exception a decode or a write raised.
+- `exc` - The exception a decode or a sink write raised.
   
 
 **Returns**:
 
-  True for connection errors, timeouts and HTTP 5xx from QuestDB or the registry;
-  False for anything else, which a retry would only repeat.
+  TRANSIENT, or the dead-letter reason code (deadletter.SINK_REJECTED,
+  deadletter.UNKNOWN_SCHEMA_ID or deadletter.CORRUPT_BYTES).
 
 <a id="consume.QuestSink"></a>
 
@@ -87,7 +98,9 @@ Writes rows to one QuestDB table over ILP/HTTP.
 def ensure_table()
 ```
 
-Create the table if it does not exist.
+Create the table if it does not exist, and hold it to its TTL.
+
+The ALTER is idempotent and covers a table created before the TTL was in the DDL.
 
 **Raises**:
 
@@ -131,6 +144,7 @@ Poll, decode, write one batch to the sink, commit; drivable in-process for tests
 def __init__(consumer,
              deserialise,
              sink,
+             dead_letters,
              topic=DEFAULT_TOPIC,
              *,
              batch_size=500,
@@ -147,6 +161,8 @@ Wire a Kafka consumer, a value deserialiser and a sink together.
   subscribed (prepare() subscribes it).
 - `deserialise` - Value deserialiser, called as deserialise(bytes, SerializationContext).
 - `sink` - Where rows go, e.g. a QuestSink (ensure_table() and write(rows)).
+- `dead_letters` - Consume-stage deadletter.DeadLetters, for records that can never
+  be processed.
 - `topic` - Topic to consume.
 - `batch_size` - Most records per poll, and so per sink write.
 - `poll_timeout_s` - Seconds one poll waits for records.
@@ -182,10 +198,10 @@ Build the consumer the environment describes.
 def prepare(stop=None)
 ```
 
-Create the shadow table (retrying while QuestDB is away), then subscribe.
+Create the shadow and dead-letter tables (retrying while QuestDB is away); subscribe.
 
-Nothing is consumed until the table exists with its dedup keys: rows written to an
-auto-created table would never be deduplicated.
+Nothing is consumed until the tables exist as declared: rows written to an
+auto-created shadow table would never be deduplicated.
 
 **Arguments**:
 
@@ -218,7 +234,8 @@ failure, in which case it is left uncommitted for the next run.
 
 **Returns**:
 
-  How many records were written to the sink and committed.
+  How many records were written to the sink and committed (dead letters not
+  included).
 
 <a id="consume.ShadowConsumer.close"></a>
 
@@ -240,6 +257,228 @@ def main()
 
 Run the shadow sink until SIGTERM or SIGINT.
 
+<a id="deadletter"></a>
+
+## deadletter
+
+Dead letters: records the stream can never process, set aside with the reason they failed.
+
+Both stages of the streaming side channel (ADR-0012) use this one module. A dead letter goes
+to two places:
+
+- the DLQ topic (bus-positions-dlq), keyed like the original, carrying the original value
+  (the raw Kafka bytes at the consume stage; at the produce stage, where no Avro bytes
+  exist, the row as UTF-8 JSON) and headers modelled on Kafka Connect's error headers
+  (`__connect.errors.*`), kept for a later redrive;
+- a row in the QuestDB table stream_dead_letters, for the Grafana panel and the alert.
+
+How hard it tries depends on the stage. At the produce stage the ingestor's hot path comes
+first: writing is best effort, never raises and never waits for the broker. At the consume
+stage the offset is committed past a dead letter only once it is durably recorded, so a
+failure to record raises and the consumer retries the batch.
+
+Environment (read by DeadLetters.from_env):
+    STREAM_DLQ_TOPIC: DLQ topic (default bus-positions-dlq).
+    STREAM_DLQ_TABLE: Dead-letter table (default stream_dead_letters).
+    QUESTDB_URL: QuestDB HTTP base URL (required).
+
+<a id="deadletter.dead_letter_ddl"></a>
+
+### dead\_letter\_ddl
+
+```python
+def dead_letter_ddl(table)
+```
+
+The CREATE TABLE for a dead-letter table, thirty-day TTL included.
+
+Pre-created rather than left to ILP auto-create, which would infer other column types
+and set no TTL.
+
+**Arguments**:
+
+- `table` - Table name.
+  
+
+**Returns**:
+
+  The idempotent DDL statement.
+
+<a id="deadletter.DeadLettersNotRecorded"></a>
+
+### DeadLettersNotRecorded
+
+```python
+class DeadLettersNotRecorded(Exception)
+```
+
+The broker did not confirm every DLQ record in time; nothing may be committed.
+
+<a id="deadletter.DeadLetter"></a>
+
+### DeadLetter
+
+```python
+@dataclass(frozen=True)
+class DeadLetter()
+```
+
+One record set aside, and why.
+
+**Attributes**:
+
+- `reason` - Reason code, e.g. CORRUPT_BYTES.
+- `error` - The exception that made the record unprocessable.
+- `value` - The original value: raw Kafka bytes, or the row as JSON at the produce stage.
+- `key` - The original key, or None.
+- `operator` - Operator code, when known.
+- `bus_id` - Bus id, when known.
+- `topic` - The topic the record was on, or was bound for.
+- `partition` - Its partition (consume stage only).
+- `offset` - Its offset (consume stage only).
+
+<a id="deadletter.DeadLetter.produced"></a>
+
+#### produced
+
+```python
+@classmethod
+def produced(cls, row, topic, reason, error)
+```
+
+A dead letter for a row that could not be published.
+
+**Arguments**:
+
+- `row` - The Position report row.
+- `topic` - The topic it was bound for.
+- `reason` - Reason code.
+- `error` - What went wrong.
+  
+
+**Returns**:
+
+  The DeadLetter, its value the row as UTF-8 JSON.
+
+<a id="deadletter.DeadLetter.consumed"></a>
+
+#### consumed
+
+```python
+@classmethod
+def consumed(cls, msg, reason, error)
+```
+
+A dead letter for a consumed record, its operator and bus id read from the key.
+
+**Arguments**:
+
+- `msg` - The confluent_kafka Message.
+- `reason` - Reason code.
+- `error` - What went wrong.
+  
+
+**Returns**:
+
+  The DeadLetter, its value the original bytes.
+
+<a id="deadletter.DeadLetters"></a>
+
+### DeadLetters
+
+```python
+class DeadLetters()
+```
+
+Records dead letters to the DLQ topic and the dead-letter table, for one stage.
+
+<a id="deadletter.DeadLetters.__init__"></a>
+
+#### \_\_init\_\_
+
+```python
+def __init__(stage,
+             producer,
+             questdb_url,
+             *,
+             topic=DEFAULT_TOPIC,
+             table=DEFAULT_TABLE,
+             flush_timeout_s=FLUSH_TIMEOUT_S)
+```
+
+Wire the two sinks for one stage.
+
+**Arguments**:
+
+- `stage` - PRODUCE (best effort) or CONSUME (durable).
+- `producer` - A confluent_kafka Producer for the DLQ topic.
+- `questdb_url` - QuestDB HTTP base URL.
+- `topic` - DLQ topic.
+- `table` - Dead-letter table.
+- `flush_timeout_s` - Consume stage: seconds to wait for the broker's confirmation.
+
+<a id="deadletter.DeadLetters.from_env"></a>
+
+#### from\_env
+
+```python
+@classmethod
+def from_env(cls, stage, producer, environ=None)
+```
+
+Build the dead letters the environment describes.
+
+**Arguments**:
+
+- `stage` - PRODUCE or CONSUME.
+- `producer` - A confluent_kafka Producer for the DLQ topic.
+- `environ` - Mapping to read instead of os.environ (tests).
+  
+
+**Returns**:
+
+  A DeadLetters; its table is created on first use, or by ensure_table().
+
+<a id="deadletter.DeadLetters.ensure_table"></a>
+
+#### ensure\_table
+
+```python
+def ensure_table()
+```
+
+Create the dead-letter table if missing, and hold it to its TTL.
+
+The ALTER is idempotent and covers a table created before the TTL was in the DDL.
+
+**Raises**:
+
+- `requests.RequestException` - QuestDB refused the DDL or could not be reached.
+
+<a id="deadletter.DeadLetters.record"></a>
+
+#### record
+
+```python
+def record(letters)
+```
+
+Write dead letters to the DLQ topic and the dead-letter table.
+
+Produce stage: best effort; never raises, never waits for the broker, and a failure
+is logged. Consume stage: returns only once the broker has confirmed every DLQ
+record and QuestDB has accepted the rows.
+
+**Arguments**:
+
+- `letters` - DeadLetters to record.
+  
+
+**Raises**:
+
+- `DeadLettersNotRecorded` - Consume stage: the broker did not confirm in time.
+- `requests.RequestException` - Consume stage: QuestDB refused or was unreachable.
+
 <a id="ingest"></a>
 
 ## ingest
@@ -252,12 +491,14 @@ QuestDB, and it must never log the BODS API key.
 
 After each QuestDB post the same rows are handed to the stream publisher
 (ingestor/stream.py, ADR-0012), which never raises or blocks, and is a no-op
-when KAFKA_BOOTSTRAP is unset.
+when KAFKA_BOOTSTRAP is unset. A row the stream cannot serialise becomes a
+produce-stage dead letter (ingestor/deadletter.py); the direct write is unaffected.
 
 Environment:
     BODS_API_KEY: BODS API key (required).
     QUESTDB_URL: QuestDB HTTP base URL (required).
     KAFKA_BOOTSTRAP, SCHEMA_REGISTRY_URL, STREAM_TOPIC: see ingestor/stream.py.
+    STREAM_DLQ_TOPIC, STREAM_DLQ_TABLE: see ingestor/deadletter.py.
 
 <a id="ingest.ingest"></a>
 
@@ -462,11 +703,15 @@ the background) and, when KAFKA_BOOTSTRAP is unset, does nothing at all.
 
 Records are Avro, serialised against the schema already registered for the topic's subject
 (ops/schema_gate.py registers it; this client never does), keyed by operator and bus id.
+A row that cannot be serialised because of its own values (no record time, say) becomes a
+produce-stage dead letter (ingestor/deadletter.py), recorded best effort.
 
 Environment:
     KAFKA_BOOTSTRAP: Broker bootstrap servers; unset disables publishing.
     SCHEMA_REGISTRY_URL: Schema registry base URL (default: the loopback host port).
     STREAM_TOPIC: Topic to publish to (default bus-positions).
+    QUESTDB_URL: QuestDB HTTP base URL, for the dead-letter table (required when enabled).
+    STREAM_DLQ_TOPIC, STREAM_DLQ_TABLE: see ingestor/deadletter.py.
 
 <a id="stream.PublishStats"></a>
 
@@ -482,7 +727,8 @@ What one publish() call did with its rows.
 **Attributes**:
 
 - `queued` - Records handed to the producer for delivery.
-- `invalid` - Rows that could not be serialised because of their own values.
+- `invalid` - Rows that could not be serialised because of their own values, set
+  aside as produce-stage dead letters.
 - `dropped` - Rows given up on because the registry or the producer queue was not
   available (broker or registry trouble, not the row's fault).
 - `delivery_failed` - Earlier records reported undeliverable since the previous call.
@@ -504,7 +750,10 @@ Build it with Publisher.from_env(). A disabled publisher accepts rows and does n
 #### \_\_init\_\_
 
 ```python
-def __init__(producer=None, serialise=None, topic=DEFAULT_TOPIC)
+def __init__(producer=None,
+             serialise=None,
+             topic=DEFAULT_TOPIC,
+             dead_letters=None)
 ```
 
 Wrap a producer and a value serialiser, or neither for a disabled publisher.
@@ -514,6 +763,7 @@ Wrap a producer and a value serialiser, or neither for a disabled publisher.
 - `producer` - A confluent_kafka Producer, or None to disable publishing.
 - `serialise` - Value serialiser, called as serialise(row, SerializationContext).
 - `topic` - Topic to publish to.
+- `dead_letters` - Produce-stage deadletter.DeadLetters (required with a producer).
 
 <a id="stream.Publisher.from_env"></a>
 

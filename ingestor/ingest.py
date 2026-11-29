@@ -6,12 +6,14 @@ QuestDB, and it must never log the BODS API key.
 
 After each QuestDB post the same rows are handed to the stream publisher
 (ingestor/stream.py, ADR-0012), which never raises or blocks, and is a no-op
-when KAFKA_BOOTSTRAP is unset.
+when KAFKA_BOOTSTRAP is unset. A row the stream cannot serialise becomes a
+produce-stage dead letter (ingestor/deadletter.py); the direct write is unaffected.
 
 Environment:
     BODS_API_KEY: BODS API key (required).
     QUESTDB_URL: QuestDB HTTP base URL (required).
     KAFKA_BOOTSTRAP, SCHEMA_REGISTRY_URL, STREAM_TOPIC: see ingestor/stream.py.
+    STREAM_DLQ_TOPIC, STREAM_DLQ_TABLE: see ingestor/deadletter.py.
 """
 
 import logging
@@ -30,6 +32,9 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(message)s",
     stream=sys.stdout,
 )
+# The schema registry client logs every HTTP request at INFO.
+for _name in ("httpx", "httpx2"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 
 API_KEY = os.environ["BODS_API_KEY"]
 # Mainland Great Britain. Excludes Northern Ireland (not in BODS anyway),
@@ -76,7 +81,12 @@ def ingest(publisher):
                 QUESTDB_ILP_URL, data="\n".join(map(to_ilp, rows)) + "\n", timeout=10
             )
             logging.info("Ingested %d buses (questdb %s)", len(rows), r.status_code)
-            publisher.publish(rows)
+            try:
+                publisher.publish(rows)
+            except Exception:
+                # publish() never raises by contract; if a bug ever makes it, the poll still
+                # succeeded, so it must not count toward the backoff and slow the live write.
+                logging.exception("Stream publish raised; the QuestDB write above stands")
         else:
             logging.info("Feed returned no vehicles")
         return True

@@ -13,7 +13,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project --extra stream
 # Named files, not ingestor/*.py: a wildcard makes BuildKit walk the whole context,
 # which trips over the data volumes other uids own (grafana_data/csv), and it would also
-# ship the test files.
-COPY ingestor/ingest.py ingestor/positions.py ingestor/stream.py ingestor/consume.py ./
+# ship the test files. One line, every module: ingestor/test_ingest.py checks it.
+COPY ingestor/ingest.py ingestor/positions.py ingestor/stream.py ingestor/consume.py ingestor/deadletter.py ./
 
 CMD ["uv", "run", "--no-sync", "python", "-u", "ingest.py"]
