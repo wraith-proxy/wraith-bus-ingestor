@@ -29,8 +29,11 @@ jobs:
           ./bin/run_tests.sh --no-venv
         env:
           PYTHONPATH: .
-          # The live stream tests (ops/test_schema_gate.py) reach Redpanda through its loopback
-          # host ports: this job container runs on the host network, not ghost-net (#89).
+          # The live stream tests (ops/test_schema_gate.py, ingestor/test_*_live.py) reach
+          # Redpanda through its loopback host ports: this job container runs on the host
+          # network, not ghost-net (#89). The ingestor's live tests skip until the
+          # ghost-runner image carries the `stream` extra (rebuild ci-images after a
+          # pyproject change to it); the gate test needs only requests.
           SCHEMA_REGISTRY_URL: http://127.0.0.1:18081
           KAFKA_BOOTSTRAP: 127.0.0.1:19092
       - name: Python API reference in sync
