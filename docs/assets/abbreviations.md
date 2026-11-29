@@ -22,6 +22,12 @@
 *[History window]: The days of per-day summaries kept after raw positions age out (8 days)
 *[history window]: The days of per-day summaries kept after raw positions age out (8 days)
 *[Archive]: Cold Parquet copies of old days on the bulk disk. "Glacier" is informal slang for the same cold storage
+*[Dead letter]: A record the stream can never process, set aside with the reason it failed, so the rest of the stream keeps flowing
+*[dead letter]: A record the stream can never process, set aside with the reason it failed, so the rest of the stream keeps flowing
+*[Shadow table]: A copy of a live table fed by a different path, kept only to prove that path matches the original
+*[shadow table]: A copy of a live table fed by a different path, kept only to prove that path matches the original
+*[Consumer lag]: How far a consumer's committed position trails the newest record in the stream, counted in records
+*[consumer lag]: How far a consumer's committed position trails the newest record in the stream, counted in records
 *[Data product]: A governed dataset with a contract. Four kinds, in dependency order: raw (RDP), origin (ODP), consumption (CDP), functional (FDP). Not every flow uses all four
 *[data product]: A governed dataset with a contract. Four kinds, in dependency order: raw (RDP), origin (ODP), consumption (CDP), functional (FDP). Not every flow uses all four
 *[RDP]: Data exactly as received from the source

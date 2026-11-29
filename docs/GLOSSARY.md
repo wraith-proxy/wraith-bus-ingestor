@@ -81,6 +81,20 @@ The days of per-day summaries kept after raw positions age out (8 days).
 Cold Parquet copies of old days on the bulk disk. "Glacier" is informal slang for the same cold storage.
 _Avoid_: backup
 
+### Streaming
+
+**Dead letter**:
+A record the stream can never process, set aside with the reason it failed, so the rest of the stream keeps flowing.
+_Avoid_: poison pill (as the term of record), error, bad message
+
+**Shadow table**:
+A copy of a live table fed by a different path, kept only to prove that path matches the original.
+_Avoid_: replica, mirror, backup
+
+**Consumer lag**:
+How far a consumer's committed position trails the newest record in the stream, counted in records.
+_Avoid_: delay, latency
+
 ### Data layers
 
 **Data product**:
