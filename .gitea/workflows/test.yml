@@ -54,6 +54,13 @@ jobs:
         # The gate that checks real data is dbt/build.sh, which runs this
         # same script against the live marts before every publish.
         run: python3 contracts/validate.py
+      - name: Avro schema in sync (contract -> avsc)
+        # contracts/bus-positions.avsc is generated from the bus-positions
+        # contract and committed. `check` regenerates it in memory and fails,
+        # printing a unified diff, when the committed file was hand-edited, has
+        # gone stale against the contract, or is missing. Stdlib + pyyaml only,
+        # so it needs nothing beyond what the image already bakes.
+        run: python3 contracts/avsc.py check
       - name: Generated files in sync (modelgen check)
         # modelgen 0.16.0 is baked into the image. `modelgen check` fails when a
         # generated file was hand-edited or no longer matches its contract.
