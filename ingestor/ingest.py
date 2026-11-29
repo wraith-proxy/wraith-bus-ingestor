@@ -44,7 +44,10 @@ API_KEY = os.environ["BODS_API_KEY"]
 # south coast -- still sneaks in; measured at 129 vehicles out of 24,536
 # GB-wide, i.e. all the excluded islands combined cost 0.5% of the feed).
 BBOX = "-6.3,49.9,1.8,58.75"
-AVL_URL = f"https://data.bus-data.dft.gov.uk/api/v1/datafeed/?api_key={API_KEY}&boundingBox={BBOX}"
+AVL_URL = (
+    "https://data.bus-data.dft.gov.uk/api/v1/datafeed/"
+    f"?api_key={API_KEY}&boundingBox={BBOX}"
+)
 # ILP over HTTP lives on the REST port (/write); 9009 is the raw TCP socket
 QUESTDB_ILP_URL = os.environ["QUESTDB_URL"] + "/write"
 
@@ -124,7 +127,7 @@ def main():
             interval = POLL_S
         else:
             consecutive_failures += 1
-            interval = min(POLL_S * (2**consecutive_failures), MAX_BACKOFF_S)
+            interval = min(POLL_S * (2 ** consecutive_failures), MAX_BACKOFF_S)
         # Event.wait (not time.sleep) so a signal during the wait returns
         # immediately instead of only being noticed on the next wake.
         stop.wait(interval)
