@@ -2,14 +2,15 @@
 
 The ghost-stream-consumer process (ADR-0012). At-least-once: a batch's offsets are committed
 only after QuestDB has accepted the batch, and a replayed batch is harmless because the
-shadow table deduplicates on (timestamp, operator, bus_id), with the record time (SIRI
-RecordedAtTime) as its designated timestamp. A transient failure (QuestDB or the registry
-unreachable) retries the same batch with backoff and commits nothing. A record that can
-never be processed (bytes that will not decode, a schema id the registry never issued, a
-value QuestDB refuses) becomes a dead letter (ingestor/deadletter.py), durably recorded
-before the offset is committed past it, so one poison pill never jams the stream. Anything
-else crashes the process, and the restart policy brings it back at the last committed
-offset.
+shadow table deduplicates on (timestamp, operator, bus_id), with the publish time (the Kafka
+record's timestamp) as its designated timestamp. It arrives in order, so writes only append;
+the report's own time (SIRI RecordedAtTime), often hours old, stays in recorded_at. A transient
+failure (QuestDB or the registry unreachable) retries the same batch with backoff and commits
+nothing. A record that can never be processed (bytes that will not decode, a schema id the
+registry never issued, a value QuestDB refuses) becomes a dead letter (ingestor/deadletter.py),
+durably recorded before the offset is committed past it, so one poison pill never jams the
+stream. Anything else crashes the process, and the restart policy brings it back at the last
+committed offset.
 
 Environment:
     KAFKA_BOOTSTRAP: Broker bootstrap servers (required).
@@ -171,17 +172,17 @@ class QuestSink:
         ensure_table(self.url, shadow_ddl(self.table), self.table, SHADOW_TTL, QUESTDB_TIMEOUT_S)
 
     def write(self, rows):
-        """Write rows in one ILP request, each stamped with its own record time.
+        """Write rows in one ILP request, each stamped with its publish time.
 
         Args:
-            rows: Position report rows; recorded_at (epoch ms) becomes the designated
+            rows: Position report rows; published_at (epoch ms) becomes the designated
                 timestamp, so a replayed row lands on the same key and is deduplicated.
 
         Raises:
             requests.RequestException: QuestDB rejected the batch or could not be reached.
         """
         body = "".join(
-            to_ilp(row, self.table, ts_ns=row["recorded_at"] * 1_000_000) + "\n" for row in rows
+            to_ilp(row, self.table, ts_ns=row["published_at"] * 1_000_000) + "\n" for row in rows
         )
         r = requests.post(f"{self.url}/write", data=body.encode(), timeout=QUESTDB_TIMEOUT_S)
         r.raise_for_status()
@@ -412,6 +413,7 @@ class ShadowConsumer:
             self._deserialise(msg.value(), SerializationContext(msg.topic(), MessageField.VALUE))
         )
         row["recorded_at"] = _epoch_ms(row["recorded_at"])
+        row["published_at"] = msg.timestamp()[1]
         return row
 
     def _commit(self, records):

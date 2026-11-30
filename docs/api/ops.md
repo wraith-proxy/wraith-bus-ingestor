@@ -1134,13 +1134,12 @@ Compare the stream's shadow table with the live table, per hour of record time.
 
     python3 ops/stream_compare.py [--since ISO8601] [--hours 6] [--tolerance 0.005] [--questdb URL]
 
-The two tables count differently, so the comparison is on what both can agree on. The
-shadow's designated timestamp is the record time (SIRI RecordedAtTime), and a record the
-feed repeats across polls collapses to one row there (dedup on timestamp, operator, bus_id).
-The live table stamps each row with its receive time and keeps one row per poll. So per
-hour of record time: live = distinct (operator, bus_id, recorded_at) in bus_positions,
-shadow = rows in bus_positions_stream. The window is the last full hours ending 10 minutes
-ago (late records have arrived).
+Both tables keep one row per poll (the live one stamped with receive time, the shadow with
+publish time), so a record the feed repeats across polls is in each several times. The
+comparison is per hour of record time (SIRI RecordedAtTime), distinct
+(operator, bus_id, recorded_at) in bus_positions against the same in bus_positions_stream,
+which also makes a replayed or doubled poll harmless. The window is the last full hours ending
+10 minutes ago (late records have arrived).
 
 When the stream started inside the window, pass its start as --since: only hours that start
 at or after it are compared, so a partial first hour never counts. The start cannot be
@@ -1170,7 +1169,7 @@ One compared hour.
 
 - `hour` - Start of the hour of record time (UTC).
 - `live` - Distinct Position reports in the live table.
-- `shadow` - Rows in the shadow table.
+- `shadow` - Distinct Position reports in the shadow table.
 - `diff` - (shadow - live) / live; 0 when both are 0, infinite when only live is 0.
 - `ok` - Whether |diff| is within the tolerance.
 
@@ -1254,7 +1253,7 @@ Compare per-hour counts, only for hours that start at or after `since`.
 **Arguments**:
 
 - `live` - Hour start -> distinct live Position reports.
-- `shadow` - Hour start -> shadow rows (an absent hour counts as 0).
+- `shadow` - Hour start -> distinct shadow Position reports (an absent hour counts as 0).
 - `since` - When the stream started (aware), or None to compare every hour given.
 - `tolerance` - Largest allowed |shadow - live| / live.
   

@@ -997,7 +997,7 @@ it is a no-op, so the ingestor runs unchanged without the broker.
 The **shadow sink** is the `stream-consumer` service (`ingestor/consume.py`, container
 `ghost-stream-consumer`, 256m), in consumer group `bus-positions-shadow-sink`. It creates
 `bus_positions_stream` by DDL before consuming (the live table's columns, WAL,
-`DEDUP UPSERT KEYS(timestamp, operator, bus_id)`, designated timestamp = the record time,
+`DEDUP UPSERT KEYS(timestamp, operator, bus_id)`, designated timestamp = the publish time,
 `TTL 3 DAYS` because the archiver only moves `bus_positions`), then loops: poll up to 500
 records, decode through the registry, one ILP write, and commit only once QuestDB has
 accepted it. QuestDB or the registry away: the same batch is retried with backoff (1 s
@@ -1027,13 +1027,13 @@ on the DLQ topic and QuestDB has its row; if either is away, the batch retries. 
 docker exec -it ghost-redpanda rpk topic consume bus-positions-dlq -n 5 --format '%h %k\n'
 ```
 
-**Shadow vs live.** The live table keeps one row per poll at receive time; the shadow one
-row per record time. So the comparison is per hour of record time, distinct
-`(operator, bus_id, recorded_at)` in `bus_positions` against rows in
-`bus_positions_stream`, over the last full hours ending 10 minutes ago. When the stream
-started inside that window, pass its start with `--since`: only hours starting at or after
-it are compared (the shadow's oldest record time is no guide, because republished stale
-buses carry record times from before the stream started):
+**Shadow vs live.** Both tables keep one row per poll: the live one at receive time, the
+shadow at publish time (the Kafka record's timestamp; the report's own time is in
+`recorded_at`). So the comparison is per hour of record time, distinct
+`(operator, bus_id, recorded_at)` on each side, over the last full hours ending 10 minutes
+ago. When the stream started inside that window, pass its start with `--since`: only hours
+starting at or after it are compared (the shadow's oldest record time is no guide, because
+republished stale buses carry record times from before the stream started):
 
 ```bash
 python3 ops/stream_compare.py              # last 6 h, tolerance 0.5 %, exit 0/1
