@@ -1,0 +1,946 @@
+"""ontology_check.check: the Ossie ontology must stay bound, link by link, to the contracts
+(concept -> mapping -> dataset field -> contract column). No database is touched.
+
+Fixtures: entity Thing, identified by (ownedBy -> Owner, code), with one plain property n,
+all read from contract alias `c`, object `tbl`."""
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+CONTRACTS_DIR = Path(__file__).resolve().parent.parent / "contracts"
+sys.path.insert(0, str(CONTRACTS_DIR))
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, CONTRACTS_DIR / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+validate = _load("validate")
+ontology_check = _load("ontology_check")
+
+
+def col(name, logical="string", pk=False, required=True, **extra):
+    """One contract property."""
+    flags = {**({"primaryKey": True} if pk else {}), **({"required": True} if required else {})}
+    return {"name": name, "logicalType": logical, **flags, **extra}
+
+
+def rel(name, concept, multiplicity="ManyToOne"):
+    """One binary relationship (a property or a link)."""
+    return {
+        "name": name,
+        "roles": [{"concept": concept}],
+        **({"multiplicity": multiplicity} if multiplicity else {}),
+        "verbalizes": [f"{name} is {{{concept}}}"],
+    }
+
+
+def dataset(name, **fields):
+    """One Ossie dataset over c.tbl; fields: {field name: contract column}."""
+    return {
+        "name": name,
+        "source": "c.tbl",
+        "primary_key": [next(iter(fields))],
+        "fields": [{"name": f, "expression": {"sql": c}} for f, c in fields.items()],
+    }
+
+
+def refs(**exprs):
+    """Referent mappings {relationship: expression, or a nested referent list}."""
+    return [
+        {"relationship": r, ("referent_mappings" if isinstance(e, list) else "expression"): e}
+        for r, e in exprs.items()
+    ]
+
+
+class Case:
+    """A clean in-memory ontology, mapping, model and contract; mutate, then run()."""
+
+    def __init__(self):
+        self.columns = [col("owner"), col("code"), col("n")]
+        self.onto = {
+            "version": "0.3.0.dev0",
+            "name": "o",
+            "ontology": [
+                {"concept": "OwnerRef", "type": "ValueType", "extends": ["String"]},
+                {"concept": "Code", "type": "ValueType", "extends": ["String"]},
+                {
+                    "concept": "Owner",
+                    "type": "EntityType",
+                    "identify_by": ["ownerRef"],
+                    "relationships": [rel("ownerRef", "OwnerRef", "OneToOne")],
+                },
+                {
+                    "concept": "Thing",
+                    "type": "EntityType",
+                    "identify_by": ["ownedBy", "code"],
+                    "relationships": [
+                        rel("ownedBy", "Owner"),
+                        rel("code", "Code"),
+                        rel("n", "String"),
+                    ],
+                },
+            ],
+        }
+        identity = refs(ownedBy=refs(ownerRef="Thing.ownerRef"), code="Thing.code")
+        self.mapping = {
+            "version": "0.3.0.dev0",
+            "name": "map",
+            "ontology_ref": {"name": "o", "iri": "./o.yaml"},
+            "semantic_model_ref": {"name": "m", "iri": "./model.yaml"},
+            "concept_mappings": [
+                {
+                    "concept": "Owner",
+                    "object_mappings": [{"referent_mappings": refs(ownerRef="Owner.ownerRef")}],
+                },
+                {
+                    "concept": "Thing",
+                    "object_mappings": [{"referent_mappings": identity}],
+                    "link_mappings": [
+                        {
+                            "object_mapping": {"referent_mappings": identity},
+                            "children": [
+                                {
+                                    "relationship": "ownedBy",
+                                    "object_mapping": {
+                                        "referent_mappings": refs(ownerRef="Thing.ownerRef")
+                                    },
+                                },
+                                {
+                                    "relationship": "code",
+                                    "object_mapping": {"expression": "Thing.code"},
+                                },
+                                {"relationship": "n", "object_mapping": {"expression": "Thing.n"}},
+                            ],
+                        }
+                    ],
+                },
+            ],
+        }
+        self.model = {
+            "version": "0.3.0.dev0",
+            "name": "m",
+            "datasets": [
+                dataset("Owner", ownerRef="owner"),
+                dataset("Thing", ownerRef="owner", code="code", n="n"),
+            ],
+            "relationships": [],
+            "metrics": [{"name": "things", "expression": {"sql": "COUNT(Thing.code)"}}],
+        }
+        self.sidecar = None
+
+    # --- reaching into the fixture ---
+    def concept(self, name):
+        return next(c for c in self.onto["ontology"] if c["concept"] == name)
+
+    def relationship(self, concept, name):
+        return next(r for r in self.concept(concept)["relationships"] if r["name"] == name)
+
+    def column(self, name):
+        return next(c for c in self.columns if c["name"] == name)
+
+    @property
+    def thing(self):
+        return self.mapping["concept_mappings"][1]
+
+    def child(self, name):
+        children = self.thing["link_mappings"][0]["children"]
+        return next(c for c in children if c["relationship"] == name)
+
+    def add(self, name, concept, expression=None, column=None, multiplicity="ManyToOne"):
+        """Add relationship `name` to Thing, optionally mapped to `expression`."""
+        self.concept("Thing")["relationships"].append(rel(name, concept, multiplicity))
+        if column:
+            self.columns.append(column)
+            self.model["datasets"][1]["fields"].append(
+                {"name": name, "expression": {"sql": column["name"]}}
+            )
+        if expression:
+            self.thing["link_mappings"][0]["children"].append(
+                {"relationship": name, "object_mapping": {"expression": expression}}
+            )
+
+    def value_type(self, name, base="String", requires=None):
+        self.onto["ontology"].append(
+            {
+                "concept": name,
+                "type": "ValueType",
+                "extends": [base],
+                **({"requires": [requires]} if requires else {}),
+            }
+        )
+
+    def run(self, tmp_path, raw=None, **kwargs):
+        """Write the files and check them; raw {file stem: text} overrides a file."""
+        paths = []
+        for name, doc in (("o", self.onto), ("mapping", self.mapping), ("model", self.model)):
+            paths.append(tmp_path / f"{name}.yaml")
+            paths[-1].write_text((raw or {}).get(name, yaml.safe_dump(doc, sort_keys=False)))
+        sidecar = None
+        if self.sidecar is not None or "sidecar" in (raw or {}):
+            sidecar = tmp_path / "sidecar.yaml"
+            sidecar.write_text((raw or {}).get("sidecar", yaml.safe_dump(self.sidecar)))
+        contracts = {"c": {"schema": [{"name": "tbl", "properties": self.columns}]}}
+        res = validate.Result()
+        ontology_check.check(*paths, sidecar, contracts, res, **kwargs)
+        return res
+
+
+def assert_fails(res, *needles):
+    """Some one failure message contains every needle."""
+    assert any(all(n in f for n in needles) for f in res.failures), res.failures
+
+
+def test_clean_case_passes_with_no_warnings(tmp_path):
+    res = Case().run(tmp_path)
+    assert res.failures == [] and res.warnings == [] and res.passes == 1
+
+
+# --- the binding chain: concept -> mapping -> dataset field -> contract column --------------
+
+
+def test_mapping_naming_an_unknown_concept_fails(tmp_path):
+    case = Case()
+    case.thing["concept"] = "Ghost"
+    assert_fails(case.run(tmp_path), "Ghost", "unknown concept")
+
+
+def test_mapping_naming_an_unknown_relationship_fails(tmp_path):
+    case = Case()
+    case.child("n")["relationship"] = "ghost"
+    assert_fails(case.run(tmp_path), "Thing.ghost", "unknown relationship")
+
+
+def test_mapping_naming_an_unknown_dataset_fails(tmp_path):
+    case = Case()
+    case.child("n")["object_mapping"]["expression"] = "Ghost.n"
+    assert_fails(case.run(tmp_path), "Thing.n", "unknown dataset 'Ghost'")
+
+
+def test_mapping_naming_an_unknown_field_fails(tmp_path):
+    case = Case()
+    case.child("n")["object_mapping"]["expression"] = "Thing.ghost"
+    assert_fails(case.run(tmp_path), "Thing.n", "no field 'ghost'")
+
+
+def test_expression_that_is_not_a_field_or_cast_fails(tmp_path):
+    case = Case()
+    case.child("n")["object_mapping"]["expression"] = "UPPER(Thing.n)"
+    assert_fails(case.run(tmp_path), "Thing.n", "UPPER(Thing.n)")
+
+
+def test_field_reading_a_column_the_contract_lacks_fails(tmp_path):
+    case = Case()
+    case.model["datasets"][1]["fields"][2]["expression"]["sql"] = "ghost"
+    assert_fails(case.run(tmp_path), "Thing.n", "'ghost'")
+
+
+def test_dataset_source_naming_a_missing_object_fails(tmp_path):
+    case = Case()
+    case.model["datasets"][1]["source"] = "c.nope"
+    assert_fails(case.run(tmp_path), "Thing", "'nope'")
+
+
+def test_dataset_source_naming_an_unknown_contract_alias_fails(tmp_path):
+    case = Case()
+    case.model["datasets"][1]["source"] = "zzz.tbl"
+    assert_fails(case.run(tmp_path), "Thing", "'zzz'")
+
+
+def test_mapping_reference_to_another_ontology_name_fails(tmp_path):
+    case = Case()
+    case.mapping["ontology_ref"]["name"] = "other"
+    assert_fails(case.run(tmp_path), "ontology_ref", "'other'")
+
+
+def test_primary_key_naming_an_undeclared_field_fails(tmp_path):
+    case = Case()
+    case.model["datasets"][1]["primary_key"] = ["zzz"]
+    assert_fails(case.run(tmp_path), "Thing", "'zzz'")
+
+
+def test_model_relationship_naming_an_undeclared_field_fails(tmp_path):
+    case = Case()
+    case.model["relationships"] = [
+        {
+            "name": "r",
+            "from": "Thing",
+            "to": "Owner",
+            "from_columns": ["zzz"],
+            "to_columns": ["ownerRef"],
+        }
+    ]
+    assert_fails(case.run(tmp_path), "r", "'zzz'")
+
+
+def test_metric_naming_an_undeclared_field_fails(tmp_path):
+    case = Case()
+    case.model["metrics"][0]["expression"]["sql"] = "SUM(Thing.missing)"
+    assert_fails(case.run(tmp_path), "things", "Thing.missing")
+
+
+# --- shape: the pinned schema is closed, names are unique ----------------------------------
+
+
+def test_keys_the_pinned_schema_does_not_allow_fail(tmp_path):
+    for where, key, target in (
+        ("o", "titleProperty", lambda c: c.onto),
+        ("Thing", "ai_context", lambda c: c.concept("Thing")),
+        ("Thing.n", "nullable", lambda c: c.relationship("Thing", "n")),
+        ("Thing.n", "label", lambda c: c.relationship("Thing", "n")["roles"][0]),
+        ("map", "grain", lambda c: c.mapping),
+        ("Thing", "grain", lambda c: c.thing),
+        ("Thing", "nullable", lambda c: c.child("n")["object_mapping"]),
+        ("Thing", "through", lambda c: c.child("n")),
+    ):
+        case = Case()
+        target(case)[key] = True
+        assert_fails(case.run(tmp_path), where, repr(key))
+
+
+def test_missing_required_key_fails_without_crashing(tmp_path):
+    case = Case()
+    del case.relationship("Thing", "n")["verbalizes"]
+    assert_fails(case.run(tmp_path), "Thing.n", "'verbalizes'")
+
+
+def test_duplicate_concept_and_relationship_names_fail(tmp_path):
+    case = Case()
+    case.value_type("Code")
+    assert_fails(case.run(tmp_path), "Code", "twice")
+    case = Case()
+    case.concept("Thing")["relationships"].append(rel("n", "String"))
+    assert_fails(case.run(tmp_path), "Thing.n", "twice")
+
+
+# --- value types and relationships ----------------------------------------------------------
+
+
+def test_value_type_that_reaches_no_built_in_fails(tmp_path):
+    case = Case()
+    case.concept("Code")["extends"] = ["Double"]
+    assert_fails(case.run(tmp_path), "Code", "built-in")
+    case = Case()
+    del case.concept("Code")["extends"]
+    assert_fails(case.run(tmp_path), "Code", "built-in")
+
+
+def test_requires_in_any_other_form_fails(tmp_path):
+    for text in ("Code == 'a' OR Code == 'b'", "Other IN ('a')", "REGEXP_LIKE(Code, '(')"):
+        case = Case()
+        case.concept("Code")["requires"] = [text]
+        assert_fails(case.run(tmp_path), "Code", "requires")
+
+
+def test_multiplicity_the_spec_does_not_have_fails(tmp_path):
+    case = Case()
+    case.relationship("Thing", "n")["multiplicity"] = "OneToMany"
+    assert_fails(case.run(tmp_path), "Thing.n", "OneToMany")
+
+
+def test_role_concept_that_is_not_declared_fails(tmp_path):
+    case = Case()
+    case.add("m", "Ghost")
+    assert_fails(case.run(tmp_path), "Thing.m", "'Ghost'")
+
+
+def test_identify_by_naming_an_undeclared_relationship_fails(tmp_path):
+    case = Case()
+    case.concept("Thing")["identify_by"] = ["ghost"]
+    assert_fails(case.run(tmp_path), "Thing", "identify_by", "'ghost'")
+
+
+# --- completeness: a deleted mapping must not pass ------------------------------------------
+
+
+def test_entity_without_object_mappings_fails(tmp_path):
+    case = Case()
+    del case.mapping["concept_mappings"][0]
+    assert_fails(case.run(tmp_path), "Owner", "object_mappings")
+
+
+def test_partly_mapped_composite_identifier_fails(tmp_path):
+    case = Case()
+    case.thing["object_mappings"][0] = {"referent_mappings": refs(code="Thing.code")}
+    assert_fails(case.run(tmp_path), "Thing", "identify_by", "ownedBy")
+
+
+def test_partly_mapped_nested_identifier_fails(tmp_path):
+    case = Case()
+    case.child("ownedBy")["object_mapping"] = {"referent_mappings": refs(code="Thing.code")}
+    assert_fails(case.run(tmp_path), "Thing.ownedBy", "identify_by", "ownerRef")
+
+
+def test_unmapped_relationship_fails(tmp_path):
+    case = Case()
+    case.add("m", "String")
+    assert_fails(case.run(tmp_path), "Thing.m", "not mapped")
+
+
+def test_derived_relationship_needs_no_mapping(tmp_path):
+    case = Case()
+    case.add("m", "String")
+    case.relationship("Thing", "m")["derived_by"] = ["Thing.n"]
+    assert case.run(tmp_path).failures == []
+
+
+def test_relationship_a_sidecar_function_computes_needs_no_mapping(tmp_path):
+    case = Case()
+    case.add("m", "String")
+    case.sidecar = {"functions": {"f": {"computes": ["Thing.m"]}}}
+    assert case.run(tmp_path).failures == []
+
+
+# --- type fit and declared casts ------------------------------------------------------------
+
+
+def typed(base, logical, expression="Thing.n"):
+    """Thing.n typed as a value type over `base`, reading a contract column of type `logical`."""
+    case = Case()
+    case.value_type("T", base)
+    case.relationship("Thing", "n")["roles"] = [{"concept": "T"}]
+    case.relationship("Thing", "n")["verbalizes"] = ["n is {T}"]
+    case.column("n")["logicalType"] = logical
+    case.child("n")["object_mapping"]["expression"] = expression
+    return case
+
+
+def test_base_type_the_contract_column_cannot_hold_fails(tmp_path):
+    for base, logical in (
+        ("Float", "string"),
+        ("Integer", "number"),  # a number column can hold 2.5; Integer promises it cannot
+        ("String", "integer"),
+        ("Boolean", "string"),
+        ("DateTime", "integer"),
+        ("Date", "string"),
+    ):
+        res = typed(base, logical).run(tmp_path)
+        assert_fails(res, "Thing.n", base, logical)
+
+
+def test_base_types_the_contract_column_can_hold_pass(tmp_path):
+    for base, logical in (
+        ("Float", "integer"),
+        ("Float", "number"),
+        ("Integer", "integer"),
+        ("Boolean", "boolean"),
+        ("DateTime", "timestamp"),
+        ("Date", "date"),
+    ):
+        assert typed(base, logical).run(tmp_path).failures == [], (base, logical)
+
+
+def test_declared_cast_excuses_a_type_difference(tmp_path):
+    case = typed("Float", "string", "CAST(Thing.n AS DOUBLE)")
+    assert case.run(tmp_path).failures == []
+
+
+def test_link_referent_is_judged_against_the_target_identifiers_value_type(tmp_path):
+    case = Case()
+    case.concept("OwnerRef")["extends"] = ["Integer"]
+    res = case.run(tmp_path)
+    assert_fails(res, "Thing.ownedBy.ownerRef", "Integer", "string")
+
+
+# --- constraints against the contract: pattern vs examples, IN vs enum ----------------------
+
+
+def constrained(requires, **column):
+    """Thing.code's value type states `requires`; its contract column carries `column`."""
+    case = Case()
+    case.concept("Code")["requires"] = [requires]
+    case.column("code").update(column)
+    return case
+
+
+def test_contract_example_the_pattern_rejects_fails(tmp_path):
+    case = constrained(
+        "REGEXP_LIKE(Code, '^[0-9]{4}[A-Za-z0-9]+$')", examples=["1800STIN0P1", "k28"]
+    )
+    assert_fails(case.run(tmp_path), "Thing.code", "'k28'")
+
+
+def test_examples_matching_the_pattern_pass(tmp_path):
+    case = constrained("REGEXP_LIKE(Code, '^[0-9]{4}[A-Za-z0-9]+$')", examples=["1800STIN0P1"])
+    assert case.run(tmp_path).failures == []
+
+
+def test_inherited_constraint_applies(tmp_path):
+    case = constrained("REGEXP_LIKE(Code, '^a')", examples=["b"])
+    case.value_type("Sub", "Code")
+    case.relationship("Thing", "code")["roles"] = [{"concept": "Sub"}]
+    assert_fails(case.run(tmp_path), "Thing.code", "'b'")
+
+
+def enum(*values):
+    return [{"value": v} for v in values]
+
+
+def test_contract_enum_value_the_ontology_forbids_fails(tmp_path):
+    case = constrained("Code IN ('a', 'b')", enum=enum("a", "b", "*"))
+    assert_fails(case.run(tmp_path), "Thing.code", "'*'")
+
+
+def test_ontology_enum_value_the_contract_forbids_fails(tmp_path):
+    case = constrained("Code IN ('a', 'b')", enum=enum("a"))
+    assert_fails(case.run(tmp_path), "Thing.code", "'b'")
+
+
+def test_matching_enums_pass(tmp_path):
+    case = constrained("Code IN ('a', 'b')", enum=enum("a", "b"))
+    assert case.run(tmp_path).failures == []
+
+
+# --- nullability is read from the contract, never declared ----------------------------------
+
+
+def test_optional_property_needs_no_declaration_and_is_counted(tmp_path, capsys):
+    """Replaces the old `nullable: true` parity failures: the contract alone says so."""
+    case = Case()
+    case.column("n").pop("required")
+    res = case.run(tmp_path)
+    assert res.failures == [] and res.warnings == []
+    assert "(1 optional per the contract)" in capsys.readouterr().out
+
+
+def test_declaring_nullability_in_the_ontology_fails(tmp_path):
+    """Replaces `nullable over a required column fails`: there is nothing to declare."""
+    case = Case()
+    case.relationship("Thing", "n")["nullable"] = True
+    assert_fails(case.run(tmp_path), "Thing.n", "'nullable'")
+
+
+def test_optional_identifier_part_warns(tmp_path):
+    case = Case()
+    case.column("code").pop("required")
+    res = case.run(tmp_path)
+    assert res.failures == []
+    assert len(res.warnings) == 1 and "Thing.code" in res.warnings[0], res.warnings
+
+
+def test_primary_key_column_is_never_optional(tmp_path, capsys):
+    case = Case()
+    case.column("code").pop("required")
+    case.column("code")["primaryKey"] = True
+    assert case.run(tmp_path).warnings == []
+    assert "(0 optional per the contract)" in capsys.readouterr().out
+
+
+# --- primary-key parity, only for row-grain concepts ----------------------------------------
+
+
+def keyed(*pk):
+    case = Case()
+    for name in pk:
+        case.column(name)["primaryKey"] = True
+    return case
+
+
+def test_row_grain_identifier_must_match_the_contracts_primary_key(tmp_path):
+    res = keyed("code").run(tmp_path, row_grain=["Thing"])
+    assert_fails(res, "Thing", "primaryKey", "'owner'")
+
+
+def test_row_grain_identifier_matching_the_primary_key_passes(tmp_path):
+    assert keyed("code", "owner").run(tmp_path, row_grain=["Thing"]).failures == []
+
+
+def test_derived_view_is_not_held_to_the_contracts_primary_key(tmp_path):
+    """Not listed as row grain (distinct values, aggregate): another key is fine."""
+    assert keyed("code").run(tmp_path).failures == []
+
+
+def test_row_grain_naming_no_entity_fails(tmp_path):
+    assert_fails(Case().run(tmp_path, row_grain=["Ghost"]), "Ghost", "row_grain")
+
+
+# --- wrong side: one-to-many written from the one side --------------------------------------
+
+
+def one_to_many(multiplicity="ManyToOne", child_expression="Thing.ownerRef"):
+    """Owner declares a link to Thing, whose identifier is a strict superset of Owner's."""
+    case = Case()
+    case.concept("Owner")["relationships"].append(rel("owns", "Thing", multiplicity))
+    case.mapping["concept_mappings"][0]["link_mappings"] = [
+        {
+            "object_mapping": {"referent_mappings": refs(ownerRef="Thing.ownerRef")},
+            "children": [
+                {
+                    "relationship": "owns",
+                    "object_mapping": {
+                        "referent_mappings": refs(
+                            ownedBy=refs(ownerRef=child_expression), code="Thing.code"
+                        )
+                    },
+                }
+            ],
+        }
+    ]
+    return case
+
+
+def test_one_to_many_written_from_the_one_side_fails(tmp_path):
+    for multiplicity in ("ManyToOne", "OneToOne"):
+        assert_fails(one_to_many(multiplicity).run(tmp_path), "Owner.owns", "one-to-many")
+
+
+def test_unconstrained_link_from_the_one_side_passes(tmp_path):
+    assert one_to_many(None).run(tmp_path).failures == []
+
+
+def test_link_mapping_mixing_datasets_fails(tmp_path):
+    case = one_to_many(None, child_expression="Owner.ownerRef")
+    assert_fails(case.run(tmp_path), "Owner", "one dataset", "Thing")
+
+
+# --- derived_by paths -----------------------------------------------------------------------
+
+
+def derived(text):
+    case = Case()
+    case.add("m", "String")
+    case.relationship("Thing", "m")["derived_by"] = [text]
+    return case
+
+
+def test_derived_by_path_that_resolves_passes(tmp_path):
+    case = derived("Thing.ownedBy.ownerRef == Thing.code AND Thing.n != 'Owner.x' AND 0.5 > 0")
+    assert case.run(tmp_path).failures == []
+
+
+def test_derived_by_path_that_does_not_resolve_fails(tmp_path):
+    for text, step in (
+        ("Thing.ghost", "'ghost'"),
+        ("AVG[Thing.n WHERE Thing.ownedBy.ghost > 1]", "'ghost'"),
+        ("Thing.n.ghost", "'ghost'"),
+    ):
+        assert_fails(derived(text).run(tmp_path), "Thing.m", "derived_by", step)
+
+
+def test_concept_level_derived_by_is_checked(tmp_path):
+    case = Case()
+    case.concept("Thing")["derived_by"] = ["Owner.ghost"]
+    assert_fails(case.run(tmp_path), "Thing", "derived_by", "'ghost'")
+
+
+# --- the join table behind a many-to-many (ternary carries its property) --------------------
+
+
+def ternary(count_expression="Thing.n"):
+    case = Case()
+    case.concept("Thing")["relationships"] += [
+        rel("serves", "Owner", None),
+        {**rel("countsAt", "Owner"), "roles": [{"concept": "Owner"}, {"concept": "String"}]},
+    ]
+    case.thing["link_mappings"][0]["children"].append(
+        {
+            "relationship": "serves",
+            "object_mapping": {"referent_mappings": refs(ownerRef="Thing.ownerRef")},
+            "children": [
+                {"relationship": "countsAt", "object_mapping": {"expression": count_expression}}
+            ],
+        }
+    )
+    return case
+
+
+def test_ternary_link_mapping_passes(tmp_path):
+    assert ternary().run(tmp_path).failures == []
+
+
+def test_ternary_carried_property_naming_a_missing_field_fails(tmp_path):
+    assert_fails(ternary("Thing.missing").run(tmp_path), "Thing.countsAt", "'missing'")
+
+
+def test_link_mapped_at_the_wrong_depth_fails(tmp_path):
+    case = ternary()
+    node = case.thing["link_mappings"][0]["children"][-1]["children"].pop()
+    case.thing["link_mappings"][0]["children"].append(node)
+    assert_fails(case.run(tmp_path), "Thing.countsAt", "depth")
+
+
+def test_mapping_node_with_both_expression_and_referents_fails(tmp_path):
+    case = Case()
+    case.child("ownedBy")["object_mapping"]["expression"] = "Thing.ghost"
+    assert_fails(case.run(tmp_path), "Thing.ownedBy", "both")
+
+
+def test_object_mapping_naming_an_unknown_concept_fails(tmp_path):
+    case = Case()
+    case.child("n")["object_mapping"]["concept"] = "Ghost"
+    assert_fails(case.run(tmp_path), "Thing.n", "unknown concept 'Ghost'")
+
+
+# --- the real files -------------------------------------------------------------------------
+
+
+def test_real_ontology_binds_cleanly_to_real_contracts_and_is_pinned(capsys):
+    contracts = {
+        alias: yaml.safe_load((CONTRACTS_DIR / name).read_text())
+        for alias, name in ontology_check.CONTRACT_FILES.items()
+    }
+    files = [CONTRACTS_DIR / f"{n}.ossie.yaml" for n in ("ontology", "mapping", "metrics")]
+    res = validate.Result()
+    ontology_check.check(*files, None, contracts, res)
+    assert res.failures == []
+    # `operator` is optional in the positions contract and part of both identifiers
+    assert sorted(w.split(":")[0] for w in res.warnings) == [
+        "Operator.operatorRef",
+        "Vehicle.vehicleOperatedBy.operatorRef",
+    ]
+    assert "optional per the contract" in capsys.readouterr().out
+    for path in files[:2]:
+        head = "\n".join(path.read_text().splitlines()[:10])
+        assert "e53fda3c61ebe1bfb169e2c341529426fb348ee7" in head
+        assert "c6ecd781c3ec43326432b00a938e5bfe24584877" in head
+
+
+def test_unknown_concept_type_fails(tmp_path):
+    """A typo here would otherwise switch the completeness check off for the concept."""
+    case = Case()
+    case.concept("Owner")["type"] = "Entity"
+    assert_fails(case.run(tmp_path), "Owner", "'Entity'")
+
+
+# --- level-1 relationships, empty bindings and roles ----------------------------------------
+
+
+def test_binary_relationship_named_at_level_one_binds_nothing_and_fails(tmp_path):
+    case = Case()
+    link = case.thing["link_mappings"][0]
+    case.thing["link_mappings"] = [
+        {"relationship": name, "object_mapping": link["object_mapping"]}
+        for name in ("ownedBy", "code", "n")
+    ]
+    res = case.run(tmp_path)
+    assert_fails(res, "Thing.n", "unary")
+    assert_fails(res, "Thing.n", "not mapped")
+
+
+def test_unary_relationship_mapped_at_level_one_passes(tmp_path):
+    case = Case()
+    case.concept("Thing")["relationships"].append({"name": "isOld", "verbalizes": ["old"]})
+    case.thing["link_mappings"].append(
+        {
+            "relationship": "isOld",
+            "object_mapping": case.thing["link_mappings"][0]["object_mapping"],
+        }
+    )
+    assert case.run(tmp_path).failures == []
+
+
+def test_empty_referent_mappings_fail(tmp_path):
+    case = Case()
+    case.child("n")["object_mapping"] = {"referent_mappings": []}
+    assert_fails(case.run(tmp_path), "Thing", "referent_mappings", "non-empty")
+
+
+def test_referent_mappings_on_a_non_entity_fail(tmp_path):
+    case = Case()
+    case.child("n")["object_mapping"] = {"referent_mappings": refs(x="Thing.n")}
+    assert_fails(case.run(tmp_path), "Thing.n", "not an entity")
+
+
+def test_ternary_under_a_parent_of_another_role_fails(tmp_path):
+    case = ternary()
+    children = case.thing["link_mappings"][0]["children"]
+    nested = children[-1].pop("children")
+    case.child("n")["children"] = nested
+    assert_fails(case.run(tmp_path), "Thing.countsAt", "parent")
+
+
+def test_object_mapping_spanning_two_datasets_fails(tmp_path):
+    case = Case()
+    case.thing["object_mappings"][0] = {
+        "referent_mappings": refs(ownedBy=refs(ownerRef="Owner.ownerRef"), code="Thing.code")
+    }
+    assert_fails(case.run(tmp_path), "Thing", "one dataset", "Owner")
+
+
+# --- shape: lists, versions and malformed input never crash ---------------------------------
+
+
+@pytest.mark.parametrize("key", ["derived_by", "requires", "extends", "identify_by", "verbalizes"])
+@pytest.mark.parametrize("value", ["Thing.n", [], [5], None])
+def test_string_lists_must_be_non_empty_lists_of_strings(tmp_path, key, value):
+    case = Case()
+    where = {
+        "derived_by": lambda: case.relationship("Thing", "n"),
+        "verbalizes": lambda: case.relationship("Thing", "n"),
+        "requires": lambda: case.concept("Code"),
+        "extends": lambda: case.concept("Code"),
+        "identify_by": lambda: case.concept("Thing"),
+    }[key]()
+    where[key] = value
+    assert_fails(case.run(tmp_path), "shape", key)
+
+
+def test_empty_ontology_and_other_versions_fail(tmp_path):
+    case = Case()
+    case.onto["ontology"] = []
+    case.mapping["concept_mappings"] = []
+    assert_fails(case.run(tmp_path), "ontology", "non-empty")
+    for doc in ("onto", "mapping"):
+        case = Case()
+        getattr(case, doc)["version"] = "9.9"
+        assert_fails(case.run(tmp_path), "'9.9'", "0.3.0.dev0")
+
+
+@pytest.mark.parametrize("stem", ["o", "mapping", "model", "sidecar"])
+@pytest.mark.parametrize("text", ["", "- a\n", "a: [b", "just text"])
+def test_unreadable_or_non_mapping_files_fail(tmp_path, stem, text):
+    assert Case().run(tmp_path, raw={stem: text}).failures
+
+
+def test_missing_file_fails(tmp_path):
+    res = validate.Result()
+    gone = tmp_path / "gone.yaml"
+    ontology_check.check(gone, gone, gone, None, {}, res)
+    assert_fails(res, "gone.yaml", "load")
+
+
+def _set(node, key, value):
+    node[key] = value
+
+
+MALFORMED = {
+    "null ontology": lambda c: _set(c.onto, "ontology", None),
+    "concept is a string": lambda c: c.onto["ontology"].append("x"),
+    "null relationships": lambda c: _set(c.concept("Thing"), "relationships", None),
+    "role is a string": lambda c: _set(c.relationship("Thing", "n"), "roles", ["String"]),
+    "role without concept": lambda c: _set(c.relationship("Thing", "n"), "roles", [{}]),
+    "list multiplicity": lambda c: _set(c.relationship("Thing", "n"), "multiplicity", ["x"]),
+    "list concept name": lambda c: _set(c.concept("Code"), "concept", ["x"]),
+    "null concept_mappings": lambda c: _set(c.mapping, "concept_mappings", None),
+    "no concept_mappings": lambda c: c.mapping.pop("concept_mappings"),
+    "reference is a string": lambda c: _set(c.mapping, "ontology_ref", "x"),
+    "numeric iri": lambda c: _set(c.mapping["ontology_ref"], "iri", 5),
+    "null object_mappings": lambda c: _set(c.thing, "object_mappings", None),
+    "null object_mapping": lambda c: _set(c.child("n"), "object_mapping", None),
+    "referent without relationship": lambda c: c.thing["object_mappings"][0]["referent_mappings"][
+        1
+    ].pop("relationship"),
+    "no datasets": lambda c: c.model.pop("datasets"),
+    "dataset without source": lambda c: c.model["datasets"][1].pop("source"),
+    "field without expression": lambda c: c.model["datasets"][1]["fields"][0].pop("expression"),
+    "expression without sql": lambda c: _set(
+        c.model["datasets"][1]["fields"][0], "expression", {}
+    ),
+    "metric without expression": lambda c: c.model["metrics"][0].pop("expression"),
+    "model relationship without from": lambda c: _set(
+        c.model, "relationships", [{"name": "r", "to": "Thing"}]
+    ),
+    "identify_by self-cycle": lambda c: _set(
+        c.relationship("Owner", "ownerRef"), "roles", [{"concept": "Owner"}]
+    ),
+    "identify_by two-step cycle": lambda c: _set(
+        c.relationship("Owner", "ownerRef"), "roles", [{"concept": "Thing"}]
+    ),
+    "null sidecar functions": lambda c: setattr(c, "sidecar", {"functions": None}),
+    "null sidecar function": lambda c: setattr(c, "sidecar", {"functions": {"f": None}}),
+    "null computes": lambda c: setattr(c, "sidecar", {"functions": {"f": {"computes": None}}}),
+    "scalar computes": lambda c: setattr(c, "sidecar", {"functions": {"f": {"computes": "a.b"}}}),
+    "extends cycle beside a built-in": lambda c: (
+        _set(c.concept("Code"), "extends", ["OwnerRef", "String"]),
+        _set(c.concept("OwnerRef"), "extends", ["Code"]),
+    ),
+    "extends unknown beside a built-in": lambda c: _set(
+        c.concept("Code"), "extends", ["Nope", "String"]
+    ),
+}
+
+
+@pytest.mark.parametrize("name", MALFORMED)
+def test_malformed_input_fails_without_a_traceback(tmp_path, name):
+    case = Case()
+    MALFORMED[name](case)
+    assert case.run(tmp_path).failures
+
+
+# --- guards ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", ["ontology_ref", "semantic_model_ref"])
+def test_reference_iri_and_name_must_match_the_file_given(tmp_path, key):
+    for part, value in (("iri", "./elsewhere.yaml"), ("name", "other")):
+        case = Case()
+        case.mapping[key][part] = value
+        assert_fails(case.run(tmp_path), key, repr(value))
+    case = Case()
+    del case.mapping[key]["iri"]
+    assert_fails(case.run(tmp_path), key, "iri")
+
+
+def test_entity_without_identify_by_fails(tmp_path):
+    case = Case()
+    del case.concept("Owner")["identify_by"]
+    assert_fails(case.run(tmp_path), "Owner", "no identify_by")
+
+
+def test_model_relationship_naming_an_unknown_dataset_fails(tmp_path):
+    case = Case()
+    case.model["relationships"] = [
+        {"name": "r", "from": "Ghost", "to": "Owner", "from_columns": ["a"], "to_columns": ["a"]}
+    ]
+    assert_fails(case.run(tmp_path), "r", "unknown dataset 'Ghost'")
+
+
+def test_unknown_referent_relationship_fails(tmp_path):
+    case = Case()
+    case.child("ownedBy")["object_mapping"] = {"referent_mappings": refs(ghost="Thing.n")}
+    assert_fails(case.run(tmp_path), "Thing.ownedBy.ghost", "unknown relationship")
+
+
+def test_one_expression_cannot_cover_a_composite_identifier(tmp_path):
+    case = Case()
+    case.thing["object_mappings"][0] = {"expression": "Thing.code"}
+    assert_fails(case.run(tmp_path), "Thing", "one expression")
+
+
+def test_duplicate_dataset_and_field_fail(tmp_path):
+    case = Case()
+    case.model["datasets"].append(dataset("Thing", code="code"))
+    assert_fails(case.run(tmp_path), "Thing", "twice")
+    case = Case()
+    fields = case.model["datasets"][1]["fields"]
+    fields.append(dict(fields[0]))
+    assert_fails(case.run(tmp_path), "Thing.ownerRef", "twice")
+
+
+def test_unmapped_field_with_a_bad_column_or_source_still_fails(tmp_path):
+    case = Case()
+    case.model["datasets"][1]["fields"].append({"name": "x", "expression": {"sql": "ghost"}})
+    assert_fails(case.run(tmp_path), "Thing.x", "'ghost'")
+    case = Case()
+    case.model["datasets"].append({**dataset("Spare", x="n"), "source": "c.nope"})
+    assert_fails(case.run(tmp_path), "Spare", "'nope'")
+
+
+# --- casts to multi-word types, narrowed enums ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "to",
+    [
+        "DOUBLE PRECISION",
+        "TIMESTAMP WITH TIME ZONE",
+        "TIMESTAMP(3) WITH TIME ZONE",
+        "DECIMAL(10, 2)",
+    ],
+)
+def test_cast_to_multi_word_types_is_accepted(tmp_path, to):
+    assert typed("Float", "string", f"CAST(Thing.n AS {to})").run(tmp_path).failures == []
+
+
+def test_narrowed_enum_is_compared_as_the_intersection_along_the_chain(tmp_path):
+    case = constrained("Code IN ('a', 'b')", enum=enum("a"))
+    case.value_type("Narrow", "Code", "Narrow IN ('a')")
+    case.relationship("Thing", "code")["roles"] = [{"concept": "Narrow"}]
+    assert case.run(tmp_path).failures == []

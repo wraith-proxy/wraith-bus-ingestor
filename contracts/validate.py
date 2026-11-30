@@ -4,7 +4,8 @@
 A data contract nobody executes is a document. This runs the obligations:
 every declared object and property must exist with a compatible type, every
 required property must be non-null, every declared key must be unique, and
-every quality rule must hold.
+every quality rule must hold. The Ossie ontology (see ontology_check) is checked
+against the contract files on every run, database or not.
 
     contracts/validate.py                      # both contracts + the ontology
     contracts/validate.py --contract contracts/bus-marts.odcs.yaml
@@ -35,6 +36,9 @@ import yaml
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)
+import ontology_check  # noqa: E402
+
 import hostenv  # noqa: E402
 
 DEFAULT_MARTS = os.path.join(ROOT, "dbt", "wraith_bus_ingestor.duckdb")
@@ -97,13 +101,23 @@ class Result:
             severity: "info" records a warning that never fails the run; any
                 other value records a failure.
         """
-        line = f"{what}: {detail}"
         if severity == "info":
-            self.warnings.append(line)
-            print(f"  \033[33mWARN\033[0m {line}")
+            self.warn(what, detail)
         else:
+            line = f"{what}: {detail}"
             self.failures.append(line)
             print(f"  \033[31mFAIL\033[0m {line}")
+
+    def warn(self, what, detail):
+        """Record and print a warning, which never fails the run.
+
+        Args:
+            what: Description of the obligation.
+            detail: What deserves attention.
+        """
+        line = f"{what}: {detail}"
+        self.warnings.append(line)
+        print(f"  \033[33mWARN\033[0m {line}")
 
     def skip(self, what, why):
         """Record and print an obligation that could not be judged.
@@ -830,7 +844,8 @@ def main():
 
     Reads sys.argv (see the module docstring for the options), connects to the
     engines that are available, validates each contract, then the ontology and
-    Ossie model, and prints a summary. With --generated it only checks generated
+    Ossie model, then the Ossie ontology (ontology_check, which needs no engine),
+    and prints a summary. With --generated it only checks generated
     dbt files for drift.
 
     Returns:
@@ -900,14 +915,24 @@ def main():
             continue
         contracts[os.path.basename(path)] = validate_contract(path, engines, res)
 
+    contract_passes = res.passes  # the gate is judged on these, not on ontology passes
     if not args.no_ontology and os.path.exists(args.ontology) and contracts:
         onto = validate_ontology(args.ontology, contracts, res)
         if os.path.exists(args.ossie):
             validate_ossie_model(args.ossie, onto, contracts, res)
+    if not args.no_ontology:
+        # Reads contract YAML only, so it runs even when no database is available.
+        bound = {}
+        for alias, name in ontology_check.CONTRACT_FILES.items():
+            with open(os.path.join(HERE, name)) as fh:
+                bound[alias] = yaml.safe_load(fh)
+        ontology_check.check(
+            os.path.join(HERE, "ontology.ossie.yaml"), os.path.join(HERE, "mapping.ossie.yaml"),
+            args.ossie, None, bound, res)
 
     if gate and "duckdb" not in engines:
         res.fail("gate", "the marts file requested with --marts is unavailable: nothing checked")
-    elif gate and res.passes == 0 and not res.failures:
+    elif gate and contract_passes == 0 and not res.failures:
         res.fail("gate", "no obligation was checked (every contract skipped): nothing checked")
 
     print(f"\n\033[1m{res.passes} passed, {len(res.failures)} failed, "

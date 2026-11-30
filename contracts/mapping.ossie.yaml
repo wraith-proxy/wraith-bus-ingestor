@@ -1,0 +1,67 @@
+# Wraith Bus Ingestor -- Apache Ossie mapping: binds ontology.ossie.yaml to the datasets
+# of metrics.ossie.yaml, whose fields read the ODCS contract columns.
+#
+# Pinned to the Apache Ossie spec at
+#   apache/ossie            e53fda3c61ebe1bfb169e2c341529426fb348ee7
+# and to the converter at
+#   apache/ossie-converters c6ecd781c3ec43326432b00a938e5bfe24584877
+---
+version: 0.3.0.dev0
+name: wraith_bus_ingestor_mapping
+ontology_ref:
+  name: wraith_bus_ingestor_ontology
+  iri: ./ontology.ossie.yaml
+semantic_model_ref:
+  name: wraith_bus_ingestor
+  iri: ./metrics.ossie.yaml
+concept_mappings:
+- concept: Operator
+  object_mappings:
+  - referent_mappings:
+    - relationship: operatorRef
+      expression: Operator.operatorRef
+- concept: Vehicle
+  object_mappings:
+  - referent_mappings:
+    - relationship: vehicleOperatedBy
+      referent_mappings:
+      - relationship: operatorRef
+        expression: Vehicle.operatorRef
+    - relationship: busId
+      expression: Vehicle.busId
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: vehicleOperatedBy
+        referent_mappings:
+        - relationship: operatorRef
+          expression: Vehicle.operatorRef
+      - relationship: busId
+        expression: Vehicle.busId
+    children:
+    - relationship: vehicleOperatedBy
+      object_mapping:
+        referent_mappings:
+        - relationship: operatorRef
+          expression: Vehicle.operatorRef
+    - relationship: busId
+      object_mapping:
+        expression: Vehicle.busId
+    - relationship: latitude
+      object_mapping:
+        expression: Vehicle.latitude
+    - relationship: longitude
+      object_mapping:
+        expression: Vehicle.longitude
+    - relationship: bearing
+      object_mapping:
+        expression: Vehicle.bearing
+    - relationship: recordedAt
+      object_mapping:
+        expression: Vehicle.recordedAt
+    - relationship: lineId
+      object_mapping:
+        expression: Vehicle.lineId
+    - relationship: journeyRef
+      object_mapping:
+        expression: Vehicle.journeyRef

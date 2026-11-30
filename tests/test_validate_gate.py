@@ -52,3 +52,37 @@ def test_nothing_checked_message_names_the_cause(monkeypatch, tmp_path, capsys):
     _run(monkeypatch, tmp_path, "--marts", str(tmp_path / "missing.duckdb"))
     out = capsys.readouterr().out
     assert "marts unavailable" in out
+
+
+def test_ontology_check_runs_without_any_engine(monkeypatch, tmp_path, capsys):
+    """It reads contract YAML only, so CI (no database) still gates on it."""
+    monkeypatch.setattr(validate, "DEFAULT_MARTS", str(tmp_path / "no-default.duckdb"))
+    monkeypatch.setattr(validate, "DEFAULT_GTFS", None)
+    monkeypatch.setattr(sys, "argv", ["validate.py", "--questdb", DEAD_QUESTDB])
+    assert validate.main() == 0
+    assert "bind to contract columns" in capsys.readouterr().out
+
+
+def test_ontology_passes_do_not_satisfy_the_gate(monkeypatch, tmp_path, capsys):
+    marts = tmp_path / "marts.duckdb"
+    duckdb.connect(str(marts)).close()
+    monkeypatch.setattr(validate, "DEFAULT_GTFS", None)
+    argv = ["validate.py", "--questdb", DEAD_QUESTDB, "--marts", str(marts)]
+    monkeypatch.setattr(sys, "argv", [*argv, "--contract", POSITIONS])
+    assert validate.main() == 1
+    out = capsys.readouterr().out
+    assert "bind to contract columns" in out and "nothing checked" in out
+
+
+def test_no_ontology_skips_the_ontology_check(monkeypatch, tmp_path, capsys):
+    assert _run(monkeypatch, tmp_path) == 0
+    assert "bind to contract columns" not in capsys.readouterr().out
+
+
+def test_missing_ossie_model_fails_without_a_traceback(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(validate, "DEFAULT_MARTS", str(tmp_path / "no-default.duckdb"))
+    monkeypatch.setattr(validate, "DEFAULT_GTFS", None)
+    argv = ["validate.py", "--questdb", DEAD_QUESTDB, "--ossie", str(tmp_path / "gone.yaml")]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert validate.main() == 1
+    assert "gone.yaml" in capsys.readouterr().out

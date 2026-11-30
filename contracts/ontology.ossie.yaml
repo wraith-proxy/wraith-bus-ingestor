@@ -1,0 +1,123 @@
+# Wraith Bus Ingestor -- Apache Ossie ontology: what the things are.
+#
+# Pinned to the Apache Ossie spec at
+#   apache/ossie            e53fda3c61ebe1bfb169e2c341529426fb348ee7
+# and to the converter at
+#   apache/ossie-converters c6ecd781c3ec43326432b00a938e5bfe24584877
+#
+# mapping.ossie.yaml binds every concept here to the datasets of metrics.ossie.yaml, and
+# contracts/ontology_check.py proves the chain down to the ODCS contract columns.
+# Nullability is not declared here: it is read from the contracts.
+---
+version: 0.3.0.dev0
+name: wraith_bus_ingestor_ontology
+description: >-
+  The operational world of a bus network: vehicles working journeys along lines
+  that call at stops in localities, and the fitted models used to say whether a
+  vehicle is running to time.
+ai_context:
+  instructions: >-
+    Operators mint their own vehicle references and journey codes, so the same code
+    is reused by unrelated operators. Identify a Vehicle by its operator and busId
+    together, never by busId alone, and read a journey reference only together with
+    the operator.
+ontology:
+- concept: OperatorRef
+  type: ValueType
+  extends: [String]
+  description: National Operator Code.
+- concept: BusId
+  type: ValueType
+  extends: [String]
+  description: Operator-minted vehicle reference. Not globally unique.
+- concept: ServiceNumber
+  type: ValueType
+  extends: [String]
+  description: >-
+    A published service number. DELIBERATELY NOT a route identifier: the same
+    number is used by unrelated operators in different towns, so it identifies
+    what is painted on the front of the bus, nothing more. Examples: '192', 'X66', '88'.
+- concept: EpochMillis
+  type: ValueType
+  extends: [Integer]
+  description: >-
+    Unix epoch milliseconds, as the SIRI feed publishes times and as QuestDB stores
+    them. Unit: milliseconds.
+- concept: Operator
+  type: EntityType
+  description: A bus company, identified by its National Operator Code.
+  identify_by: [operatorRef]
+  relationships:
+  - name: operatorRef
+    description: The operator's National Operator Code.
+    roles:
+    - concept: OperatorRef
+    multiplicity: OneToOne
+    verbalizes: ['{Operator} is identified by {OperatorRef}']
+- concept: Vehicle
+  type: EntityType
+  description: >-
+    A physical bus currently reporting its position. Identified by
+    (operatorRef, busId), NOT busId: operators mint their own vehicle
+    references, so one busId can be several unrelated buses (bus '154' is a
+    Hampshire, a Cornwall and a Luton vehicle at the same instant). operatorRef
+    is null only for data before 2026-09-12; treat that as its own stream.
+    A derived view, not row grain (a bus_positions row is one ping, many per
+    vehicle). The live tail only -- newest row per vehicle inside a five-minute
+    ingest window, further filtered to those whose recorded_at is under
+    10 minutes old. Vehicles failing that filter are not Vehicle objects;
+    they are replayed dead records.
+  identify_by: [vehicleOperatedBy, busId]
+  relationships:
+  - name: vehicleOperatedBy
+    description: The operator running this vehicle.
+    roles:
+    - concept: Operator
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} is operated by {Operator}']
+  - name: busId
+    description: >-
+      Not globally unique; short numeric references are reused across operators.
+      Identifies a vehicle only together with its operator.
+    roles:
+    - concept: BusId
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} has vehicle reference {BusId}']
+  - name: latitude
+    description: WGS84 latitude of the last reported position.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} is at latitude {Float}']
+  - name: longitude
+    description: WGS84 longitude of the last reported position.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} is at longitude {Float}']
+  - name: bearing
+    description: 0.0 is ambiguous between due north and unknown.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} is heading on bearing {Float}']
+  - name: recordedAt
+    description: When the position was measured.
+    roles:
+    - concept: EpochMillis
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} position was measured at {EpochMillis}']
+  - name: lineId
+    description: The service number the vehicle is working.
+    roles:
+    - concept: ServiceNumber
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} is working line {ServiceNumber}']
+  - name: journeyRef
+    description: >-
+      The operator's own code for the journey the vehicle is logged on to. Repeats
+      across operators.
+    roles:
+    - concept: String
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} carries journey reference {String}']
