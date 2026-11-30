@@ -247,6 +247,7 @@ def check(ontology, mapping, model, sidecar, contracts, res, repo=ROOT):
     for entry in mapped["concept_mappings"]:
         binder.concept_mapping(entry)
     _check_complete(binder, mapped, computed, res)
+    _check_unused(binder, res)
     _check_derivations(binder, res)
     _check_columns(binder, res)
     _check_primary_keys(binder, local.get("row_grain", []), res)
@@ -456,6 +457,17 @@ def _check_complete(binder, mapped, computed, res):
                     "completeness: relationship is not mapped, has no derived_by and "
                     "no sidecar function computes it",
                 )
+
+
+def _check_unused(binder, res):
+    """Nothing the semantic model declares may sit outside the mapping."""
+    for dataset, fields in binder.columns.items():
+        unread = [field for field in fields if (dataset, field) not in binder.read]
+        if len(unread) == len(fields):
+            res.fail(dataset, "completeness: no mapping uses this dataset")
+            continue
+        for field in unread:
+            res.fail(f"{dataset}.{field}", "completeness: no mapping uses this field")
 
 
 def _check_described(node, ref, res):
@@ -714,6 +726,7 @@ class _Binder:
         self.leaves = []  # every expression that resolved to a contract column
         self.identifiers = {}  # entity -> one leaf list per object mapping
         self.mapped = set()  # (concept, relationship) the mapping populates
+        self.read = set()  # (dataset, field) some mapping expression names
         self.dangling = False  # the ontology names something undeclared
 
     def relationship(self, concept, name):
@@ -931,6 +944,7 @@ class _Binder:
         if dataset not in self.columns:
             self.res.fail(ref, f"dataset step: unknown dataset {dataset!r}")
             return
+        self.read.add((dataset, field))
         column = self.columns[dataset].get(field)
         if column is None:
             self.res.fail(ref, f"field step: dataset {dataset} has no field {field!r}")
