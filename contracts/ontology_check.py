@@ -1,7 +1,7 @@
 """Prove the Ossie ontology is bound to the data contracts, link by link.
 
 The binding chain is: ontology concept, mapping, Ossie dataset field, contract column.
-`check` walks it over four files (ontology, mapping, semantic model, optional sidecar)
+`check` walks it over four files (ontology, mapping, semantic model, sidecar)
 and the parsed contracts. It reads YAML only: no database is needed, none is touched.
 
 Pinned to apache/ossie e53fda3c61ebe1bfb169e2c341529426fb348ee7 (ontology 0.3.0.dev0).
@@ -14,7 +14,7 @@ import re
 from collections import namedtuple
 from pathlib import Path
 
-import yaml
+import ontology_shapes as shapes
 
 # Dataset source aliases ("<alias>.<object>") and the contract file each one names.
 CONTRACT_FILES = {
@@ -25,7 +25,6 @@ CONTRACT_FILES = {
 
 ROOT = Path(__file__).resolve().parent.parent
 
-VERSION = "0.3.0.dev0"
 BUILT_INS = {"Any", "Boolean", "Date", "DateTime", "Decimal", "Float", "Integer", "String"}
 MULTIPLICITIES = {None, "ManyToOne", "OneToOne"}
 
@@ -67,144 +66,42 @@ _METRIC_REF_RE = re.compile(r"\b([A-Za-z_]\w*)\.([A-Za-z_]\w*)\b(?!\s*\()")
 _POINTER_RE = re.compile(r"(?P<file>[^:]+)::(?P<symbol>[A-Za-z_]\w*)")
 
 
-# One value type bound to one dataset field by the mapping;
-# ref is "Concept.relationship[.identifierPart...]"; cast is the CAST target type or None.
-_Leaf = namedtuple("_Leaf", "ref value_type dataset field cast")
+class _Leaf(namedtuple("_Leaf", "ref value_type dataset field cast")):
+    # One value type bound to one dataset field by the mapping;
+    # ref is "Concept.relationship[.identifierPart...]"; cast is the CAST target type or None.
+    __slots__ = ()
+
+    @property
+    def bound_property(self):
+        # (concept, relationship), whatever identifier part of it this leaf is
+        return tuple(self.ref.split(".")[:2])
+
+
 # What a dataset field resolves to: spot (alias, object, column) and prop (the contract
-# property), or broken (why it resolves to neither).
+# property; None when its contract is not selected), or broken (why it resolves to neither).
 _Column = namedtuple("_Column", "spot prop broken")
 
 
-# File shapes. A spec is: str (a non-empty string), None (anything), or one of these.
-_OneOf = namedtuple("_OneOf", "values")
-_List = namedtuple("_List", "item filled", defaults=(False,))
-_Map = namedtuple("_Map", "item")
-# closed: no other keys allowed. named: the key that labels a list item (unique in the list);
-# nested: that label is prefixed with the parent's.
-_Obj = namedtuple(
-    "_Obj", "kind required optional closed named nested", defaults=({}, True, None, False)
-)
+def load_contracts(directory, names, res):
+    """Load the contracts the dataset source aliases name.
 
-_STRINGS = _List(str, filled=True)
-_ROLE = _Obj("role", {"concept": str}, {"name": str})
-_RELATIONSHIP = _Obj(
-    "relationship",
-    {"name": str, "verbalizes": _STRINGS},
-    {
-        "description": None,
-        "roles": _List(_ROLE),
-        "multiplicity": str,
-        "derived_by": _STRINGS,
-        "requires": _STRINGS,
-        "iri": None,
-    },
-    named="name",
-    nested=True,
-)
-_CONCEPT = _Obj(
-    "concept",
-    {"concept": str, "type": _OneOf(("EntityType", "ValueType"))},
-    {
-        "description": None,
-        "extends": _STRINGS,
-        "derived_by": _STRINGS,
-        "identify_by": _STRINGS,
-        "requires": _STRINGS,
-        "relationships": _List(_RELATIONSHIP),
-        "iri": None,
-    },
-    named="concept",
-)
-_ONTOLOGY = _Obj(
-    "ontology",
-    {"version": _OneOf((VERSION,)), "name": str, "ontology": _List(_CONCEPT, filled=True)},
-    {
-        "description": None,
-        "ai_context": None,
-        "requires": _STRINGS,
-        "prefixes": None,
-        "ontology_mappings": None,
-    },
-)
+    Args:
+        directory: Folder holding the contract files of CONTRACT_FILES.
+        names: File names of the selected contracts, or None for all of them. A file
+            that is not selected is not even opened.
+        res: Result that receives a selected file that is missing or malformed.
 
-_REFERENT = _Obj("referent_mapping", {"relationship": str}, {"expression": str})
-_REFERENTS = _List(_REFERENT, filled=True)
-_REFERENT.optional["referent_mappings"] = _REFERENTS
-_OBJECT = _Obj(
-    "object_mapping", {}, {"concept": str, "expression": str, "referent_mappings": _REFERENTS}
-)
-_LINK = _Obj("link_mapping", {"object_mapping": _OBJECT}, {"relationship": str})
-_LINK.optional["children"] = _List(_LINK)
-_REFERENCE = _Obj("reference", {"name": str}, {"iri": str})
-_MAPPING = _Obj(
-    "mapping",
-    {
-        "version": _OneOf((VERSION,)),
-        "name": str,
-        "ontology_ref": _REFERENCE,
-        "semantic_model_ref": _REFERENCE,
-        "concept_mappings": _List(
-            _Obj(
-                "concept_mapping",
-                {"concept": str},
-                {"object_mappings": _List(_OBJECT), "link_mappings": _List(_LINK)},
-                named="concept",
-            )
-        ),
-    },
-    {"description": None, "nonportable_extensions": None},
-)
-
-# The semantic model is open: only what this module reads is shaped.
-_EXPRESSION = _Obj("expression", {"sql": str}, closed=False)
-_FIELD = _Obj(
-    "field", {"name": str, "expression": _EXPRESSION}, closed=False, named="name", nested=True
-)
-_DATASET = _Obj(
-    "dataset",
-    {"name": str, "source": str},
-    {"primary_key": _List(str), "fields": _List(_FIELD)},
-    closed=False,
-    named="name",
-)
-_JOIN = _Obj(
-    "relationship",
-    {"name": str, "from": str, "to": str, "from_columns": _STRINGS, "to_columns": _STRINGS},
-    closed=False,
-    named="name",
-)
-_METRIC = _Obj("metric", {"name": str, "expression": _EXPRESSION}, closed=False, named="name")
-_MODEL = _Obj(
-    "semantic model",
-    {"name": str, "datasets": _List(_DATASET)},
-    {"relationships": _List(_JOIN), "metrics": _List(_METRIC)},
-    closed=False,
-)
-
-# The sidecar is closed: it holds no bindings and no nullability.
-_FUNCTION = _Obj(
-    "function",
-    {"implementation": str},
-    {"computes": _List(str), "description": None, "displayName": str},
-)
-# Display entry keys whose value names a relationship of the entry's concept.
-_DISPLAY_POINTERS = ("titleProperty", "orderBy")
-_DISPLAY = _Obj(
-    "display entry",
-    {},
-    dict.fromkeys(("displayName", "pluralDisplayName", "icon", "status", *_DISPLAY_POINTERS), str)
-    | {"renderHints": None},
-)
-_SIDECAR = _Obj(
-    "sidecar",
-    {},
-    {
-        "functions": _Map(_FUNCTION),
-        "enums": _Map(_STRINGS),
-        "row_grain": _List(str),
-        "display_unread": _Map(_DISPLAY),
-    },
-)
+    Returns:
+        {alias: parsed contract, or None when not selected}, or None if a selected
+        file could not be loaded.
+    """
+    contracts, broken = {}, False
+    for alias, name in CONTRACT_FILES.items():
+        contracts[alias] = None
+        if names is None or name in names:
+            contracts[alias] = shapes.load(Path(directory) / name, shapes.CONTRACT, res)
+            broken = broken or contracts[alias] is None
+    return None if broken else contracts
 
 
 def check(ontology, mapping, model, sidecar, contracts, res, repo=ROOT):
@@ -214,23 +111,25 @@ def check(ontology, mapping, model, sidecar, contracts, res, repo=ROOT):
         ontology: Path to the Ossie ontology file.
         mapping: Path to the Ossie mapping file.
         model: Path to the Ossie semantic model (datasets, fields, metrics).
-        sidecar: Path to the local sidecar, or None while there is none.
-        contracts: {dataset source alias: parsed contract}.
-        res: Result that receives every pass, warning and failure.
+        sidecar: Path to the local sidecar.
+        contracts: {dataset source alias: parsed contract}, as `load_contracts` gives.
+            An alias mapped to None is not selected: what binds into it is skipped.
+            An alias that is absent is a failure.
+        res: Result that receives every pass, warning, skip and failure.
         repo: Repository root the sidecar's function pointers resolve against.
     """
     failed_before = len(res.failures)
     onto, mapped, semantic, local = (
-        _load(path, shape, res) if path else {}
+        shapes.load(path, shape, res)
         for path, shape in (
-            (ontology, _ONTOLOGY),
-            (mapping, _MAPPING),
-            (model, _MODEL),
-            (sidecar, _SIDECAR),
+            (ontology, shapes.ONTOLOGY),
+            (mapping, shapes.MAPPING),
+            (model, shapes.MODEL),
+            (sidecar, shapes.SIDECAR),
         )
     )
     if len(res.failures) != failed_before:
-        return  # nothing below has to doubt the shape of what it walks
+        return
     print(f"\n\033[1m{onto['name']} ontology (Ossie {onto['version']})\033[0m")
     computed = {
         name for fn in local.get("functions", {}).values() for name in fn.get("computes", [])
@@ -240,7 +139,8 @@ def check(ontology, mapping, model, sidecar, contracts, res, repo=ROOT):
         ("semantic_model_ref", semantic, model),
     ):
         _check_ref(key, mapped[key], target, path, Path(mapping).parent, res)
-    binder = _Binder(onto, *_check_model(semantic, contracts, res), res)
+    columns = _check_model(semantic, contracts, res)
+    binder = _Binder(onto, columns, _primary_keys(contracts), res)
     _check_concepts(binder, res)
     if binder.dangling:
         return  # the mapping cannot be resolved against undeclared names
@@ -251,98 +151,28 @@ def check(ontology, mapping, model, sidecar, contracts, res, repo=ROOT):
     _check_derivations(binder, res)
     _check_columns(binder, res)
     _check_primary_keys(binder, local.get("row_grain", []), res)
-    if sidecar:
-        _check_functions(binder, local.get("functions", {}), Path(repo), res)
-        _check_enums(binder, local.get("enums", {}), res)
-        _check_display(binder, local.get("display_unread", {}), res)
-    optional = _check_nullability(binder, res)
+    _check_functions(binder, local.get("functions", {}), Path(repo), res)
+    _check_enums(binder, local.get("enums", {}), res)
+    _check_display(binder, local.get("display_unread", {}), res)
+    _check_nullability(binder, res)
     if len(res.failures) == failed_before:
-        bound = {tuple(leaf.ref.split(".")[:2]) for leaf in binder.leaves}
+        bound = {leaf.bound_property for leaf in binder.leaves}
         res.ok(
             f"{len(binder.concepts)} concepts, {len(bound)} bound properties "
-            f"({optional} optional per the contract) bind to contract columns"
+            f"({_count_optional(binder)} optional per the contract) bind to contract columns"
         )
-
-
-class _UniqueKeyLoader(yaml.SafeLoader):
-    # SafeLoader keeps the last of two equal keys, silently dropping what the first said.
-    def construct_mapping(self, node, deep=False):
-        seen = []
-        for key_node, _ in node.value:
-            if key_node.tag == "tag:yaml.org,2002:merge":
-                continue
-            key = self.construct_object(key_node, deep=True)
-            if key in seen:
-                line = key_node.start_mark.line + 1
-                raise yaml.YAMLError(f"duplicate key {key!r} at line {line}")
-            seen.append(key)
-        return super().construct_mapping(node, deep)
-
-
-def _load(path, shape, res):
-    """Read one YAML file and check its shape, recording every problem as a failure."""
-    name = Path(path).name
-    try:
-        doc = yaml.load(Path(path).read_text(), Loader=_UniqueKeyLoader)
-        _walk(shape, doc, name, name, res)
-    # ValueError: bad encoding or scalar (2020-13-45). RecursionError: absurd or cyclic nesting.
-    except (OSError, ValueError, RecursionError, yaml.YAMLError) as exc:
-        res.fail(name, f"load: {' '.join(str(exc).split())}")
-        return None
-    return doc
-
-
-def _walk(spec, node, where, key, res):
-    """Check node (the value of `key`, reported against `where`) against a shape spec."""
-    if spec is str:
-        if not isinstance(node, str) or not node:
-            res.fail(where, f"shape: {key} must be a non-empty string, got {node!r}")
-    elif isinstance(spec, _OneOf):
-        if node not in spec.values:
-            res.fail(where, f"shape: {key} {node!r} is not {' or '.join(spec.values)}")
-    elif isinstance(spec, _List):
-        if not isinstance(node, list) or (spec.filled and not node):
-            kind = "a non-empty list" if spec.filled else "a list"
-            res.fail(where, f"shape: {key} must be {kind}, got {node!r}")
-            return
-        seen = set()
-        for item in node:
-            label = where
-            named = getattr(spec.item, "named", None)
-            if named and isinstance(item, dict) and isinstance(item.get(named), str):
-                name = item[named]
-                label = f"{where}.{name}" if spec.item.nested else name
-                if name in seen:
-                    res.fail(label, "shape: declared twice")
-                seen.add(name)
-            _walk(spec.item, item, label, key, res)
-    elif isinstance(spec, (_Map, _Obj)):
-        if not isinstance(node, dict):
-            res.fail(where, f"shape: {key} must be a mapping, got {node!r}")
-        elif isinstance(spec, _Map):
-            for name, value in node.items():
-                _walk(str, name, where, f"a key of {key}", res)
-                _walk(spec.item, value, f"{where}.{name}", name, res)
-        else:
-            _walk_object(spec, node, where, res)
-
-
-def _walk_object(spec, node, where, res):
-    for key in spec.required:
-        if key not in node:
-            res.fail(where, f"shape: {spec.kind} lacks the required key {key!r}")
-    known = {**spec.required, **spec.optional}
-    for key, value in node.items():
-        if key in known:
-            _walk(known[key], value, where, key, res)
-        elif spec.closed:
-            res.fail(where, f"shape: key {key!r} is not allowed on a {spec.kind}")
 
 
 def _check_concepts(binder, res):
     """Value types, multiplicities, and that every name the ontology uses is declared."""
     known = binder.concepts.keys() | BUILT_INS
+    _check_no_requires(binder.name, binder.onto, res)
     for name, concept in binder.concepts.items():
+        if concept["type"] != "ValueType":
+            _check_no_requires(name, concept, res)
+            for parent in concept.get("extends", []):
+                if parent not in known:
+                    res.fail(name, f"extends names unknown concept {parent!r}")
         if concept["type"] == "ValueType":
             reached = binder.built_ins(name)
             if not reached:
@@ -366,6 +196,7 @@ def _check_concepts(binder, res):
                     )
         for relation in concept.get("relationships", []):
             ref = f"{name}.{relation['name']}"
+            _check_no_requires(ref, relation, res)
             if relation.get("multiplicity") not in MULTIPLICITIES:
                 res.fail(
                     ref,
@@ -391,6 +222,12 @@ def _check_concepts(binder, res):
             binder.dangling = True
 
 
+def _check_no_requires(ref, node, res):
+    """Only a value type's `requires` is parsed: anywhere else it would claim, unchecked."""
+    if "requires" in node:
+        res.fail(ref, "requires is not supported outside a value type")
+
+
 def _constraint(value_type, text):
     """Parse a `requires` text to ("in", values) or ("pattern", regex); None if neither."""
     match = _IN_RE.fullmatch(text)
@@ -406,14 +243,17 @@ def _constraint(value_type, text):
 
 
 def _check_derivations(binder, res):
-    """Every dotted path in a derived_by text must be `Concept.relationship[...]` and resolve."""
+    """A derived_by text names at least one `Concept.relationship[...]` path; all resolve."""
     for name, concept in binder.concepts.items():
         owners = [(name, concept)] + [
             (f"{name}.{r['name']}", r) for r in concept.get("relationships", [])
         ]
         for ref, owner in owners:
             for text in owner.get("derived_by", []):
-                for path in _DOTTED_PATH_RE.findall(re.sub(r"'[^']*'", "''", text)):
+                paths = _DOTTED_PATH_RE.findall(re.sub(r"'[^']*'", "''", text))
+                if not paths:
+                    res.fail(ref, f"derived_by {text!r} names no concept path")
+                for path in paths:
                     head, *steps = path.split(".")
                     if head not in binder.concepts:
                         res.fail(
@@ -477,6 +317,9 @@ def _check_described(node, ref, res):
 
 
 def _optional(prop):
+    # a column of an unselected contract (prop None) is not judged
+    if prop is None:
+        return False
     return not (prop.get("required") or prop.get("primaryKey"))
 
 
@@ -484,6 +327,8 @@ def _check_columns(binder, res):
     """Type fit, declared casts and constraints of every bound value type against its column."""
     for leaf in dict.fromkeys(binder.leaves):
         prop = binder.column(leaf).prop
+        if prop is None:
+            continue
         built_in = binder.built_in(leaf.value_type)
         holds, logical = _BUILT_IN_HOLDS.get(built_in), prop.get("logicalType")
         if leaf.cast:
@@ -541,6 +386,9 @@ def _check_primary_keys(binder, row_grain, res):
             if len(tables) != 1:
                 continue
             alias, table = next(iter(tables))
+            if (alias, table) not in binder.primary_keys:
+                res.skip(name, f"primaryKey: contract {alias!r} is not selected")
+                continue
             contract_pk = binder.primary_keys[(alias, table)]
             mapped_pk = {c.spot[2] for c in spots}
             if contract_pk and mapped_pk != contract_pk:
@@ -552,10 +400,7 @@ def _check_primary_keys(binder, row_grain, res):
 
 
 def _check_nullability(binder, res):
-    """Read optional columns from the contract; return how many bound properties have one.
-
-    Ossie forms no object for a null identifier part, so an optional one is a warning.
-    """
+    """Ossie forms no object for a null identifier part, so an optional one is a warning."""
     mappings = [leaves for group in binder.identifiers.values() for leaves in group]
     for leaf in dict.fromkeys(leaf for leaves in mappings for leaf in leaves):
         if _optional(binder.column(leaf).prop):
@@ -564,12 +409,12 @@ def _check_nullability(binder, res):
                 f"identifier part reads optional column {leaf.dataset}."
                 f"{leaf.field}: a row with a null there forms no object",
             )
+
+
+def _count_optional(binder):
+    """How many bound properties read a column the contract leaves optional."""
     return len(
-        {
-            tuple(leaf.ref.split(".")[:2])
-            for leaf in binder.leaves
-            if _optional(binder.column(leaf).prop)
-        }
+        {leaf.bound_property for leaf in binder.leaves if _optional(binder.column(leaf).prop)}
     )
 
 
@@ -640,7 +485,7 @@ def _check_display(binder, entries, res):
         ):
             res.fail(name, "display_unread: names no concept or relationship")
             continue
-        for key in _DISPLAY_POINTERS:
+        for key in shapes.DISPLAY_POINTERS:
             if key in entry and binder.relationship(concept, entry[key]) is None:
                 res.fail(
                     name,
@@ -661,18 +506,18 @@ def _check_ref(key, ref, target, path, base, res):
 
 
 def _check_model(model, contracts, res):
-    """Check the semantic model.
-
-    Returns {dataset: {field: _Column}} and {(alias, object): primaryKey column names}.
-    """
+    """Check the semantic model; return {dataset: {field: _Column}}."""
     columns = {}
     for ds in model["datasets"]:
         name = ds["name"]
         fields = columns[name] = {}
         alias, _, obj = ds["source"].partition(".")
-        props, broken = None, None
+        props, broken, selected = None, None, True
         if alias not in contracts:
             broken = f"source {ds['source']!r} names unknown contract alias {alias!r}"
+        elif contracts[alias] is None:
+            selected = False
+            res.skip(name, f"contract column step: contract {alias!r} is not selected")
         else:
             objects = {o["name"]: o for o in contracts[alias].get("schema", [])}
             if obj not in objects:
@@ -683,7 +528,9 @@ def _check_model(model, contracts, res):
             res.fail(name, f"contract column step: {broken}")
         for field in ds.get("fields", []):
             column = field["expression"]["sql"]
-            if props is None:
+            if not selected:
+                fields[field["name"]] = _Column((alias, obj, column), None, None)
+            elif props is None:
                 fields[field["name"]] = _Column(None, None, broken)
             elif column not in props:
                 why = f"reads column {column!r}, not in {ds['source']}"
@@ -710,17 +557,23 @@ def _check_model(model, contracts, res):
         for ds, field in _METRIC_REF_RE.findall(metric["expression"]["sql"]):
             if field not in columns.get(ds, ()):
                 res.fail(metric["name"], f"field step: expression names undeclared {ds}.{field}")
-    primary_keys = {
+    return columns
+
+
+def _primary_keys(contracts):
+    """{(alias, object): primaryKey column names} of every selected contract."""
+    return {
         (alias, obj["name"]): {p["name"] for p in obj.get("properties", []) if p.get("primaryKey")}
         for alias, contract in contracts.items()
+        if contract is not None
         for obj in contract.get("schema", [])
     }
-    return columns, primary_keys
 
 
 class _Binder:
     def __init__(self, onto, columns, primary_keys, res):
         # Walks the mapping, resolving every expression to a leaf of the binding chain.
+        self.onto, self.name = onto, onto["name"]
         self.concepts = {c["concept"]: c for c in onto["ontology"]}
         self.columns, self.primary_keys, self.res = columns, primary_keys, res
         self.leaves = []  # every expression that resolved to a contract column

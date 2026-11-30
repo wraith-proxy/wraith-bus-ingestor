@@ -249,8 +249,8 @@ PYEOF
 # dbt/.
 # It checks the two contracts this build is responsible for (bus-positions
 # against live QuestDB, bus-marts against $STAGED) plus the ontology cross-check
-# (bindings to the GTFS contract are skipped: that file has its own weekly
-# refresh and must never be able to block a marts publish) -- exactly the
+# against those two (bindings to the GTFS contract are skipped and that file is not
+# read: it has its own weekly refresh and must never block a marts publish) -- exactly the
 # "gate a rebuild" mode its own docstring describes. QuestDB being briefly
 # unreachable degrades to a skip, not a failure, so this stays safe to run
 # even with SKIP_EXTRACT=1 and no live feed. `set -e` means a real failure

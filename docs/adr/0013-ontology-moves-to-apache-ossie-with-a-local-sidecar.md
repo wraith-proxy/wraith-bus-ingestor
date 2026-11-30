@@ -85,5 +85,12 @@ Neither attaches to a concept, so both would still need keying by name.
 - **Display names are in the sidecar.** Spec #74 said they would stay on the
   concepts; the schema forbids it. Descriptions and `verbalizes` stay on the
   concepts, and cross-cutting agent guidance is in the root `ai_context`.
+- **Function signatures are gone.** The old file listed each function's inputs
+  and outputs; neither is kept. Outputs survive only as `computes`, where a
+  function supplies a relationship, so `searchLocalities` and `routeGeometry`
+  record none, and no function records its inputs.
+- **Other things dropped.** The empty `actionTypes` list (its note is in the
+  root `ai_context`) and the old file's header: `apiVersion`, `id`, `version`,
+  `status` and `domain`.
 - **One deliberate duplicate.** Enum lists repeat the `IN` constraints; the
   check fails when they differ.

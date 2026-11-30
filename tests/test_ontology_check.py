@@ -5,6 +5,7 @@ Fixtures: entity Thing, identified by (ownedBy -> Owner, code), with one plain p
 all read from contract alias `c`, object `tbl`."""
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -138,7 +139,7 @@ class Case:
             "relationships": [],
             "metrics": [{"name": "things", "expression": {"sql": "COUNT(Thing.code)"}}],
         }
-        self.sidecar = None
+        self.sidecar = {}
 
     # --- reaching into the fixture ---
     def concept(self, name):
@@ -181,17 +182,15 @@ class Case:
             }
         )
 
-    def run(self, tmp_path, raw=None, **kwargs):
+    def run(self, tmp_path, raw=None, contracts=None, **kwargs):
         """Write the files and check them; raw {file stem: text} overrides a file."""
         paths = []
         for name, doc in (("o", self.onto), ("mapping", self.mapping), ("model", self.model)):
             paths.append(tmp_path / f"{name}.yaml")
             paths[-1].write_text((raw or {}).get(name, yaml.safe_dump(doc, sort_keys=False)))
-        sidecar = None
-        if self.sidecar is not None or "sidecar" in (raw or {}):
-            sidecar = tmp_path / "sidecar.yaml"
-            sidecar.write_text((raw or {}).get("sidecar", yaml.safe_dump(self.sidecar)))
-        contracts = {"c": {"schema": [{"name": "tbl", "properties": self.columns}]}}
+        sidecar = tmp_path / "sidecar.yaml"
+        sidecar.write_text((raw or {}).get("sidecar", yaml.safe_dump(self.sidecar)))
+        contracts = contracts or {"c": {"schema": [{"name": "tbl", "properties": self.columns}]}}
         res = validate.Result()
         ontology_check.check(*paths, sidecar, contracts, res, **kwargs)
         return res
@@ -205,6 +204,37 @@ def function(implementation="backend/app.py::predict", **extra):
 def assert_fails(res, *needles):
     """Some one failure message contains every needle."""
     assert any(all(n in f for n in needles) for f in res.failures), res.failures
+
+
+REAL_FILES = {
+    "ontology": "ontology.ossie.yaml",
+    "mapping": "mapping.ossie.yaml",
+    "model": "metrics.ossie.yaml",
+    "sidecar": "ontology.sidecar.yaml",
+}
+
+
+def real(name):
+    return yaml.safe_load((CONTRACTS_DIR / name).read_text())
+
+
+def check_real(tmp_path=None, selected=None, **mutate):
+    """Check the real files against the real contracts (`selected` file names, or all).
+
+    mutate: {a REAL_FILES key: function editing that document}, applied to copies in
+    tmp_path (all four move together: the mapping's iri references resolve beside it).
+    """
+    files = {key: CONTRACTS_DIR / name for key, name in REAL_FILES.items()}
+    if mutate:
+        for key, name in REAL_FILES.items():
+            doc = real(name)
+            mutate.get(key, lambda _: None)(doc)
+            files[key] = tmp_path / name
+            files[key].write_text(yaml.safe_dump(doc, sort_keys=False))
+    res = validate.Result()
+    contracts = ontology_check.load_contracts(CONTRACTS_DIR, selected, res)
+    ontology_check.check(*files.values(), contracts, res)
+    return res
 
 
 def test_clean_case_passes_with_no_warnings(tmp_path):
@@ -479,6 +509,8 @@ def constrained(requires, **column):
     """Thing.code's value type states `requires`; its contract column carries `column`."""
     case = Case()
     case.concept("Code")["requires"] = [requires]
+    if " IN (" in requires:
+        case.sidecar = {"enums": {"Code": re.findall(r"'([^']*)'", requires)}}
     case.column("code").update(column)
     return case
 
@@ -710,13 +742,7 @@ def test_object_mapping_naming_an_unknown_concept_fails(tmp_path):
 
 
 def test_real_ontology_binds_cleanly_to_real_contracts_and_is_pinned(capsys):
-    contracts = {
-        alias: yaml.safe_load((CONTRACTS_DIR / name).read_text())
-        for alias, name in ontology_check.CONTRACT_FILES.items()
-    }
-    files = [CONTRACTS_DIR / f"{n}.ossie.yaml" for n in ("ontology", "mapping", "metrics")]
-    res = validate.Result()
-    ontology_check.check(*files, SIDECAR, contracts, res)
+    res = check_real()
     assert res.failures == []
     # these columns are optional in the positions contract and part of an identifier
     assert sorted(w.split(":")[0] for w in res.warnings) == [
@@ -728,14 +754,15 @@ def test_real_ontology_binds_cleanly_to_real_contracts_and_is_pinned(capsys):
         "Vehicle.vehicleOperatedBy.operatorRef",
     ]
     assert "optional per the contract" in capsys.readouterr().out
-    for path in (*files, SIDECAR):
+    for name in REAL_FILES.values():
+        path = CONTRACTS_DIR / name
         head = "\n".join(path.read_text().splitlines()[:10])
         assert "e53fda3c61ebe1bfb169e2c341529426fb348ee7" in head
         assert "c6ecd781c3ec43326432b00a938e5bfe24584877" in head
 
 
 def test_real_ontology_holds_the_positions_batch():
-    ontology = yaml.safe_load((CONTRACTS_DIR / "ontology.ossie.yaml").read_text())
+    ontology = real("ontology.ossie.yaml")
     relationships = {
         c["concept"]: {r["name"] for r in c.get("relationships", [])} for c in ontology["ontology"]
     }
@@ -754,7 +781,7 @@ def test_real_ontology_holds_the_positions_batch():
 
 
 def test_real_ontology_holds_the_gtfs_batch():
-    ontology = yaml.safe_load((CONTRACTS_DIR / "ontology.ossie.yaml").read_text())
+    ontology = real("ontology.ossie.yaml")
     concepts = {c["concept"]: c for c in ontology["ontology"]}
     targets = {
         name: {r["name"]: r["roles"][0]["concept"] for r in concepts[name]["relationships"]}
@@ -775,13 +802,13 @@ def test_real_ontology_holds_the_gtfs_batch():
     ]
     links = ("journeyOnLine", "journeyStartsAt", "journeyEndsAt")
     assert [targets["Journey"][link] for link in links] == ["Line", "Stop", "Stop"]
-    sidecar = yaml.safe_load(SIDECAR.read_text())
+    sidecar = real("ontology.sidecar.yaml")
     assert sidecar["functions"]["routeGeometry"]["implementation"] == "backend/app.py::route"
     assert sidecar["display_unread"]["LineStop.lineStopOnLine"]["orderBy"] == "sequence"
 
 
 def test_real_ontology_holds_the_marts_batch():
-    ontology = yaml.safe_load((CONTRACTS_DIR / "ontology.ossie.yaml").read_text())
+    ontology = real("ontology.ossie.yaml")
     concepts = {c["concept"]: c for c in ontology["ontology"]}
     relationships = {
         name: {r["name"]: r for r in concepts[name]["relationships"]}
@@ -813,7 +840,7 @@ def test_real_ontology_holds_the_marts_batch():
     assert targets["Line"]["lineServesLocality"] == ["Locality"]
     assert targets["Line"]["stopsInLocality"] == ["Locality", "StopCount"]
     assert relationships["Line"]["stopsInLocality"]["multiplicity"] == "ManyToOne"
-    sidecar = yaml.safe_load(SIDECAR.read_text())
+    sidecar = real("ontology.sidecar.yaml")
     assert sidecar["row_grain"] == ["TravelTimeModel"]
     assert sidecar["functions"]["searchLocalities"]["implementation"] == "backend/app.py::search"
     assert sidecar["display_unread"]["PunctualityProfile"]["status"] == "proposed"
@@ -824,13 +851,6 @@ def test_real_ontology_holds_the_marts_batch():
 
 def test_real_line_calls_at_declared_from_the_one_side_fails(tmp_path):
     """lineCallsAt on the one side (Line to LineStop) is one-to-many, never ManyToOne."""
-    onto, mapping, model = (
-        yaml.safe_load((CONTRACTS_DIR / f"{n}.ossie.yaml").read_text())
-        for n in ("ontology", "mapping", "metrics")
-    )
-    next(c for c in onto["ontology"] if c["concept"] == "Line")["relationships"].append(
-        rel("lineCallsAt", "LineStop")
-    )
     line_stop = refs(
         operatorRef="LineStop.operatorRef",
         lineStopOnLine="LineStop.lineId",
@@ -838,24 +858,21 @@ def test_real_line_calls_at_declared_from_the_one_side_fails(tmp_path):
         patternId="LineStop.patternId",
         sequence="LineStop.sequence",
     )
-    next(c for c in mapping["concept_mappings"] if c["concept"] == "Line")["link_mappings"].append(
-        {
-            "object_mapping": {"referent_mappings": refs(lineId="LineStop.lineId")},
-            "children": [
-                {"relationship": "lineCallsAt", "object_mapping": {"referent_mappings": line_stop}}
-            ],
+
+    def declare(onto):
+        line = next(c for c in onto["ontology"] if c["concept"] == "Line")
+        line["relationships"].append(rel("lineCallsAt", "LineStop"))
+
+    def map_it(mapping):
+        line = next(c for c in mapping["concept_mappings"] if c["concept"] == "Line")
+        child = {
+            "relationship": "lineCallsAt",
+            "object_mapping": {"referent_mappings": line_stop},
         }
-    )
-    files = []
-    for name, document in (("ontology", onto), ("mapping", mapping), ("metrics", model)):
-        files.append(tmp_path / f"{name}.ossie.yaml")
-        files[-1].write_text(yaml.safe_dump(document, sort_keys=False))
-    contracts = {
-        alias: yaml.safe_load((CONTRACTS_DIR / name).read_text())
-        for alias, name in ontology_check.CONTRACT_FILES.items()
-    }
-    res = validate.Result()
-    ontology_check.check(*files, SIDECAR, contracts, res)
+        subject = {"referent_mappings": refs(lineId="LineStop.lineId")}
+        line["link_mappings"].append({"object_mapping": subject, "children": [child]})
+
+    res = check_real(tmp_path, ontology=declare, mapping=map_it)
     assert len(res.failures) == 2, res.failures
     assert_fails(res, "Line", "link subject", "gtfs_route_stops")
     assert_fails(res, "Line.lineCallsAt", "wrong side", "LineStop")
@@ -962,7 +979,7 @@ def test_unreadable_or_non_mapping_files_fail(tmp_path, stem, text):
 def test_missing_file_fails(tmp_path):
     res = validate.Result()
     gone = tmp_path / "gone.yaml"
-    ontology_check.check(gone, gone, gone, None, {}, res)
+    ontology_check.check(gone, gone, gone, gone, {}, res)
     assert_fails(res, "gone.yaml", "load")
 
 
@@ -1190,7 +1207,7 @@ def test_value_type_reaching_one_built_in_twice_passes(tmp_path):
 
 
 def test_real_sidecar_points_both_estimators_at_the_shared_predict_function():
-    sidecar = yaml.safe_load(SIDECAR.read_text())
+    sidecar = real("ontology.sidecar.yaml")
     for name in ("rateVehicle", "predictArrival"):
         assert sidecar["functions"][name]["implementation"] == "backend/app.py::predict"
     assert "Vehicle" not in sidecar.get("row_grain", [])  # a derived view, many pings each
@@ -1205,7 +1222,7 @@ def test_real_sidecar_points_both_estimators_at_the_shared_predict_function():
 
 
 def test_real_computed_relationships_say_when_they_are_null():
-    onto = yaml.safe_load((CONTRACTS_DIR / "ontology.ossie.yaml").read_text())
+    onto = real("ontology.ossie.yaml")
     vehicle = next(c for c in onto["ontology"] if c["concept"] == "Vehicle")
     said = {r["name"]: r["description"] for r in vehicle["relationships"]}
     for name in ("delaySeconds", "delaySource", "predictedArrival", "remainingKm"):
@@ -1368,6 +1385,7 @@ def test_cast_to_multi_word_types_is_accepted(tmp_path, base, to):
 def test_narrowed_enum_is_compared_as_the_intersection_along_the_chain(tmp_path):
     case = constrained("Code IN ('a', 'b')", enum=enum("a"))
     case.value_type("Narrow", "Code", "Narrow IN ('a')")
+    case.sidecar["enums"]["Narrow"] = ["a"]
     case.relationship("Thing", "code")["roles"] = [{"concept": "Narrow"}]
     assert case.run(tmp_path).failures == []
 
@@ -1455,10 +1473,6 @@ def test_entity_and_relationship_need_a_description(tmp_path, blank):
 
 
 # --- the real files, pinned -----------------------------------------------------------------
-
-
-def real(name):
-    return yaml.safe_load((CONTRACTS_DIR / name).read_text())
 
 
 def real_concepts():
@@ -1667,3 +1681,105 @@ MULTIPLICITIES = {
         "Line": "lineServesLocality",
     },
 }
+
+
+# --- a contract the caller did not select is not read, and nothing is judged against it -------
+
+MARTS_GATE = ["bus-positions.odcs.yaml", "bus-marts.odcs.yaml"]
+
+
+def test_bindings_into_an_unselected_contract_are_skipped(capsys):
+    res = check_real(selected=MARTS_GATE)
+    assert res.failures == [] and res.skips > 0
+    assert "'gtfs' is not selected" in capsys.readouterr().out
+
+
+def test_unselected_contract_skips_type_enum_and_primary_key_checks(tmp_path):
+    case = typed("Float", "string")
+    case.sidecar = {"row_grain": ["Thing"]}
+    res = case.run(tmp_path, contracts={"c": None})
+    assert res.failures == [] and res.warnings == []
+    assert res.skips == 3  # two datasets and one row_grain identifier
+
+
+def test_unselected_contract_does_not_excuse_the_steps_above_it(tmp_path):
+    case = Case()
+    case.child("n")["object_mapping"]["expression"] = "Thing.ghost"
+    assert_fails(case.run(tmp_path, contracts={"c": None}), "Thing.n", "'ghost'")
+
+
+def test_load_contracts_reads_only_the_selected_files(tmp_path):
+    (tmp_path / "bus-marts.odcs.yaml").write_text("schema: []\n")
+    res = validate.Result()
+    found = ontology_check.load_contracts(tmp_path, ["bus-marts.odcs.yaml"], res)
+    assert found == {"positions": None, "marts": {"schema": []}, "gtfs": None}
+    assert res.failures == []
+
+
+def test_load_contracts_without_a_selection_needs_every_file(tmp_path):
+    res = validate.Result()
+    assert ontology_check.load_contracts(tmp_path, None, res) is None
+    for name in ontology_check.CONTRACT_FILES.values():
+        assert_fails(res, name, "load")
+
+
+# --- what the text claims must be something the check reads ----------------------------------
+
+
+def test_entity_extending_an_unknown_concept_fails(tmp_path):
+    case = Case()
+    case.concept("Thing")["extends"] = ["Ghost"]
+    assert_fails(case.run(tmp_path), "Thing", "extends", "'Ghost'")
+
+
+@pytest.mark.parametrize("where", ["o", "Thing", "Thing.n"])
+def test_requires_outside_a_value_type_is_unsupported(tmp_path, where):
+    case = Case()
+    node = {
+        "o": case.onto,
+        "Thing": case.concept("Thing"),
+        "Thing.n": case.relationship("Thing", "n"),
+    }[where]
+    node["requires"] = ["Thing.n > 0"]
+    assert_fails(case.run(tmp_path), f"{where}:", "requires", "not supported")
+
+
+@pytest.mark.parametrize("text", ["trust me", "Nope == Nada", "'Thing.code' > 0"])
+def test_derived_by_naming_no_concept_path_fails(tmp_path, text):
+    assert_fails(derived(text).run(tmp_path), "Thing.m", "derived_by", "no concept path")
+
+
+# --- the real sidecar is pinned: nothing drops out of it silently ----------------------------
+
+
+def test_real_sidecar_keeps_its_row_grain_functions_and_display_entries():
+    sidecar = real("ontology.sidecar.yaml")
+    assert sidecar["row_grain"] == ["TravelTimeModel"]
+    assert sorted(sidecar["functions"]) == [
+        "predictArrival", "rateVehicle", "routeGeometry", "searchLocalities",
+    ]
+    assert sorted(sidecar["display_unread"]) == [
+        "Journey", "Journey.journeyEndsAt", "Journey.journeyOnLine", "Journey.journeyStartsAt",
+        "Journey.operatorRef", "Line", "Line.lineServesLocality", "Line.stopsInLocality",
+        "LineStop", "LineStop.lineStopIsStop", "LineStop.lineStopOnLine", "Locality",
+        "Operator", "PunctualityProfile", "PunctualityProfile.punctualityProfileForLine",
+        "RagStatus", "Stop", "TravelTimeModel", "TravelTimeModel.travelTimeModelForLine",
+        "Vehicle", "Vehicle.busId", "Vehicle.delaySeconds", "Vehicle.delaySource",
+        "Vehicle.journeyRef", "Vehicle.lineId", "Vehicle.ragStatus", "Vehicle.recordedAt",
+        "Vehicle.vehicleOperatedBy", "Vehicle.vehicleWorking",
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "schema: []\nservers: [{server: [a]}]\n",
+        "schema: []\nservers: [{type: [a]}]\n",
+        "schema: [{name: t, properties: [{name: p, enum: [{value: [a]}]}]}]\n",
+    ],
+)
+def test_contract_with_a_list_where_a_scalar_belongs_fails(tmp_path, body):
+    (tmp_path / "bus-marts.odcs.yaml").write_text(body)
+    res = validate.Result()
+    assert ontology_check.load_contracts(tmp_path, ["bus-marts.odcs.yaml"], res) is None
+    assert res.failures
