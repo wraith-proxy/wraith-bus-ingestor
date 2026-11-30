@@ -126,6 +126,21 @@ concept_mappings:
     - relationship: lineId
       object_mapping:
         expression: Line.lineId
+  # The tuples of the many-to-many come from the LineLocality join table.
+  - object_mapping:
+      referent_mappings:
+      - relationship: lineId
+        expression: LineLocality.lineId
+    children:
+    - relationship: lineServesLocality
+      object_mapping:
+        referent_mappings:
+        - relationship: localityNorm
+          expression: LineLocality.localityNorm
+      children:
+      - relationship: stopsInLocality
+        object_mapping:
+          expression: LineLocality.stopCount
 - concept: Stop
   object_mappings:
   - referent_mappings:
@@ -200,3 +215,130 @@ concept_mappings:
     - relationship: scheduledSecondsFromOrigin
       object_mapping:
         expression: LineStop.scheduledSecondsFromOrigin
+- concept: Locality
+  object_mappings:
+  - referent_mappings:
+    - relationship: localityNorm
+      expression: Locality.localityNorm
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: localityNorm
+        expression: Locality.localityNorm
+    children:
+    - relationship: localityNorm
+      object_mapping:
+        expression: Locality.localityNorm
+    - relationship: localityName
+      object_mapping:
+        expression: Locality.localityName
+    - relationship: latitude
+      object_mapping:
+        expression: Locality.latitude
+    - relationship: longitude
+      object_mapping:
+        expression: Locality.longitude
+    - relationship: stopCount
+      object_mapping:
+        expression: Locality.stopCount
+- concept: TravelTimeModel
+  object_mappings:
+  - referent_mappings:
+    - relationship: operatorRef
+      expression: TravelTimeModel.operatorRef
+    - relationship: travelTimeModelForLine
+      expression: TravelTimeModel.lineId
+    - relationship: direction
+      expression: TravelTimeModel.direction
+    - relationship: dayType
+      expression: TravelTimeModel.dayType
+    - relationship: hourBand
+      expression: TravelTimeModel.hourBand
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: operatorRef
+        expression: TravelTimeModel.operatorRef
+      - relationship: travelTimeModelForLine
+        expression: TravelTimeModel.lineId
+      - relationship: direction
+        expression: TravelTimeModel.direction
+      - relationship: dayType
+        expression: TravelTimeModel.dayType
+      - relationship: hourBand
+        expression: TravelTimeModel.hourBand
+    children:
+    - relationship: operatorRef
+      object_mapping:
+        expression: TravelTimeModel.operatorRef
+    - relationship: travelTimeModelForLine
+      object_mapping:
+        expression: TravelTimeModel.lineId
+    - relationship: direction
+      object_mapping:
+        expression: TravelTimeModel.direction
+    - relationship: dayType
+      object_mapping:
+        expression: TravelTimeModel.dayType
+    - relationship: hourBand
+      object_mapping:
+        expression: TravelTimeModel.hourBand
+    - relationship: slopeSecondsPerKm
+      object_mapping:
+        expression: TravelTimeModel.slopeSecondsPerKm
+    - relationship: interceptSeconds
+      object_mapping:
+        expression: TravelTimeModel.interceptSeconds
+    - relationship: rSquared
+      object_mapping:
+        expression: TravelTimeModel.rSquared
+    - relationship: observations
+      object_mapping:
+        expression: TravelTimeModel.observations
+    - relationship: meanSpeedKmh
+      object_mapping:
+        expression: TravelTimeModel.meanSpeedKmh
+- concept: PunctualityProfile
+  object_mappings:
+  - referent_mappings:
+    - relationship: punctualityProfileForLine
+      expression: PunctualityProfile.lineId
+    - relationship: direction
+      expression: PunctualityProfile.direction
+    - relationship: dayType
+      expression: PunctualityProfile.dayType
+    - relationship: hourBand
+      expression: PunctualityProfile.hourBand
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: punctualityProfileForLine
+        expression: PunctualityProfile.lineId
+      - relationship: direction
+        expression: PunctualityProfile.direction
+      - relationship: dayType
+        expression: PunctualityProfile.dayType
+      - relationship: hourBand
+        expression: PunctualityProfile.hourBand
+    children:
+    - relationship: punctualityProfileForLine
+      object_mapping:
+        expression: PunctualityProfile.lineId
+    - relationship: direction
+      object_mapping:
+        expression: PunctualityProfile.direction
+    - relationship: dayType
+      object_mapping:
+        expression: PunctualityProfile.dayType
+    - relationship: hourBand
+      object_mapping:
+        expression: PunctualityProfile.hourBand
+    - relationship: medianDelaySeconds
+      object_mapping:
+        expression: PunctualityProfile.medianDelaySeconds
+    - relationship: p90DelaySeconds
+      object_mapping:
+        expression: PunctualityProfile.p90DelaySeconds
+    - relationship: journeyCount
+      object_mapping:
+        expression: PunctualityProfile.journeyCount

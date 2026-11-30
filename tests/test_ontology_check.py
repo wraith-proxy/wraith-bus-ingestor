@@ -743,7 +743,7 @@ def test_real_ontology_holds_the_gtfs_batch():
         name: {r["name"]: r["roles"][0]["concept"] for r in concepts[name]["relationships"]}
         for name in ("Journey", "Line", "Stop", "LineStop")
     }
-    assert targets["Line"] == {"lineId": "ServiceNumber"}
+    assert targets["Line"]["lineId"] == "ServiceNumber"
     assert targets["Stop"] == {
         "atcoCode": "AtcoCode", "stopName": "String", "localityName": "String",
         "latitude": "Float", "longitude": "Float",
@@ -761,6 +761,48 @@ def test_real_ontology_holds_the_gtfs_batch():
     sidecar = yaml.safe_load(SIDECAR.read_text())
     assert sidecar["functions"]["routeGeometry"]["implementation"] == "backend/app.py::route"
     assert sidecar["display_unread"]["LineStop.lineStopOnLine"]["orderBy"] == "sequence"
+
+
+def test_real_ontology_holds_the_marts_batch():
+    ontology = yaml.safe_load((CONTRACTS_DIR / "ontology.ossie.yaml").read_text())
+    concepts = {c["concept"]: c for c in ontology["ontology"]}
+    relationships = {
+        name: {r["name"]: r for r in concepts[name]["relationships"]}
+        for name in ("Line", "Locality", "TravelTimeModel", "PunctualityProfile")
+    }
+    targets = {
+        name: {r: [role["concept"] for role in rels[r]["roles"]] for r in rels}
+        for name, rels in relationships.items()
+    }
+    assert targets["Locality"] == {
+        "localityNorm": ["LocalityNorm"], "localityName": ["String"], "latitude": ["Float"],
+        "longitude": ["Float"], "stopCount": ["Integer"],
+    }
+    assert targets["TravelTimeModel"] == {
+        "operatorRef": ["OperatorRef"], "travelTimeModelForLine": ["Line"],
+        "direction": ["DirectionOrAll"], "dayType": ["DayTypeOrAll"],
+        "hourBand": ["HourBandOrAll"], "slopeSecondsPerKm": ["Float"],
+        "interceptSeconds": ["Float"], "rSquared": ["Float"], "observations": ["Integer"],
+        "meanSpeedKmh": ["Float"],
+    }
+    assert targets["PunctualityProfile"] == {
+        "punctualityProfileForLine": ["Line"], "direction": ["Direction"], "dayType": ["DayType"],
+        "hourBand": ["HourBand"], "medianDelaySeconds": ["DelaySecondsStat"],
+        "p90DelaySeconds": ["DelaySecondsStat"], "journeyCount": ["Integer"],
+    }
+    # many-to-many, with the stop count carried by a ternary instead of a link entity
+    serves = relationships["Line"]["lineServesLocality"]
+    assert "multiplicity" not in serves
+    assert targets["Line"]["lineServesLocality"] == ["Locality"]
+    assert targets["Line"]["stopsInLocality"] == ["Locality", "StopCount"]
+    assert relationships["Line"]["stopsInLocality"]["multiplicity"] == "ManyToOne"
+    sidecar = yaml.safe_load(SIDECAR.read_text())
+    assert sidecar["row_grain"] == ["TravelTimeModel"]
+    assert sidecar["functions"]["searchLocalities"]["implementation"] == "backend/app.py::search"
+    assert sidecar["display_unread"]["PunctualityProfile"]["status"] == "proposed"
+    assert sidecar["enums"]["HourBandOrAll"] == [
+        "night", "am_peak", "inter", "pm_peak", "evening", "*",
+    ]
 
 
 def test_real_line_calls_at_declared_from_the_one_side_fails(tmp_path):
@@ -1139,6 +1181,7 @@ def test_real_sidecar_points_both_estimators_at_the_shared_predict_function():
         "Rate a vehicle's punctuality",
         "Predict arrival time",
         "Route geometry",
+        "Search places",
     ]
 
 

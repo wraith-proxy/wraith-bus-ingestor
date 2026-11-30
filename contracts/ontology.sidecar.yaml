@@ -36,6 +36,12 @@ functions:
       draws. Straight lines between consecutive stops, not the road geometry,
       and subject to the merged-route caveat on ServiceNumber. (lineCallsAt is
       declared as LineStop.lineStopOnLine.)
+  searchLocalities:
+    displayName: Search places
+    implementation: backend/app.py::search
+    description: >-
+      Exact then prefix then substring match, traversing lineServesLocality to the
+      lines and on to the vehicles working them.
 
 # Plain lists for agent consumers. Each repeats a value type's IN constraint, and the
 # check fails when the two differ.
@@ -43,6 +49,14 @@ enums:
   Direction: [inbound, outbound, clockwise, anticlockwise]
   DelaySource: [progress_distance, progress_stops]
   RagStatus: [early, on_time, late, unknown]
+  DayType: [weekday, sat, sun]
+  HourBand: [night, am_peak, inter, pm_peak, evening]
+  DirectionOrAll: [inbound, outbound, clockwise, anticlockwise, '*']
+  DayTypeOrAll: [weekday, sat, sun, '*']
+  HourBandOrAll: [night, am_peak, inter, pm_peak, evening, '*']
+
+# Concepts whose identifier is the contract object's primary key.
+row_grain: [TravelTimeModel]
 
 # Parked display metadata: it has no reader yet. Nor has any function's displayName.
 display_unread:
@@ -76,6 +90,8 @@ display_unread:
     icon: route
     status: active
     titleProperty: journeyRef
+  Journey.operatorRef:
+    displayName: Operator
   Journey.journeyOnLine:
     displayName: runs on
   Journey.journeyStartsAt:
@@ -111,6 +127,30 @@ display_unread:
     icon: building
     status: active
     titleProperty: operatorRef
+  Line.lineServesLocality:
+    displayName: serves
+  Locality:
+    displayName: Locality
+    pluralDisplayName: Localities
+    icon: map
+    status: active
+    titleProperty: localityName
+  TravelTimeModel:
+    displayName: Travel time model
+    pluralDisplayName: Travel time models
+    icon: trending-up
+    status: active
+    titleProperty: travelTimeModelForLine
+  TravelTimeModel.travelTimeModelForLine:
+    displayName: modelled by
+  PunctualityProfile:
+    displayName: Punctuality profile
+    pluralDisplayName: Punctuality profiles
+    icon: clock
+    status: proposed
+    titleProperty: punctualityProfileForLine
+  PunctualityProfile.punctualityProfileForLine:
+    displayName: punctuality
   RagStatus:
     renderHints:
       colorMap:
