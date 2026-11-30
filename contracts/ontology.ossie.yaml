@@ -227,7 +227,7 @@ ontology:
     departure time to a destination stop at an aimed arrival time. journeyRef
     is an operator's own code ('0910', '22'), so it repeats across operators and
     identifies a journey only together with operatorRef.
-  identify_by: [operatorRef, journeyRef, originRef, originAimedDeparture]
+  identify_by: [operatorRef, journeyRef, journeyStartsAt, originAimedDeparture]
   relationships:
   - name: operatorRef
     description: The National Operator Code of the operator working the journey.
@@ -241,12 +241,12 @@ ontology:
     - concept: String
     multiplicity: ManyToOne
     verbalizes: ['{Journey} has journey reference {String}']
-  - name: originRef
+  - name: journeyStartsAt
     description: The feed's reference for the stop the journey starts at.
     roles:
-    - concept: AtcoCode
+    - concept: Stop
     multiplicity: ManyToOne
-    verbalizes: ['{Journey} has origin stop reference {AtcoCode}']
+    verbalizes: ['{Journey} starts at {Stop}']
   - name: originAimedDeparture
     description: When the journey is timetabled to leave its origin.
     roles:
@@ -265,8 +265,19 @@ ontology:
     - concept: EpochMillis
     multiplicity: ManyToOne
     verbalizes: ['{Journey} is due to arrive at {EpochMillis}']
-  # Derived, so never mapped. Only Journey.originRef is a path yet: the destination end, and
-  # both stops, arrive with journeyStartsAt and journeyEndsAt (#80).
+  - name: journeyOnLine
+    description: The published service number the journey runs on.
+    roles:
+    - concept: Line
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} runs on {Line}']
+  - name: journeyEndsAt
+    description: The feed's reference for the stop the journey ends at.
+    roles:
+    - concept: Stop
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} ends at {Stop}']
+  # Derived, so never mapped. The 1.0 km is MIN_TERMINUS_SEPARATION_KM in backend/app.py.
   - name: isCircular
     description: >-
       True when origin and destination are within 1 km. Load-bearing: a
@@ -277,6 +288,117 @@ ontology:
     multiplicity: ManyToOne
     derived_by:
     - >-
-      isCircular == straight-line distance in kilometres between the stop named by
-      Journey.originRef and the journey's destination stop < 1.0
+      isCircular == DISTANCE(
+      Journey.journeyStartsAt.latitude, Journey.journeyStartsAt.longitude,
+      Journey.journeyEndsAt.latitude, Journey.journeyEndsAt.longitude) < 1.0
     verbalizes: ['{Journey} is circular: {Boolean}']
+- concept: Line
+  type: EntityType
+  description: >-
+    A published service number. See ServiceNumber -- this is not a unique
+    route. Known from the timetable, so London (no timetable) has no Line
+    objects.
+  identify_by: [lineId]
+  relationships:
+  - name: lineId
+    description: The published service number.
+    roles:
+    - concept: ServiceNumber
+    multiplicity: OneToOne
+    verbalizes: ['{Line} is identified by {ServiceNumber}']
+- concept: Stop
+  type: EntityType
+  description: >-
+    A NaPTAN bus stop. National, London included: this is what places a bus's
+    origin and destination. Latitude and longitude are text in NaPTAN; the API
+    casts them.
+  identify_by: [atcoCode]
+  relationships:
+  - name: atcoCode
+    description: The stop's NaPTAN identifier.
+    roles:
+    - concept: AtcoCode
+    multiplicity: OneToOne
+    verbalizes: ['{Stop} is identified by {AtcoCode}']
+  - name: stopName
+    description: The stop's common name.
+    roles:
+    - concept: String
+    multiplicity: ManyToOne
+    verbalizes: ['{Stop} is named {String}']
+  - name: localityName
+    description: The name of the locality the stop is in.
+    roles:
+    - concept: String
+    multiplicity: ManyToOne
+    verbalizes: ['{Stop} is in the locality named {String}']
+  - name: latitude
+    description: WGS84 latitude of the stop.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Stop} is at latitude {Float}']
+  - name: longitude
+    description: WGS84 longitude of the stop.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Stop} is at longitude {Float}']
+- concept: LineStop
+  type: EntityType
+  description: >-
+    A stop's place in one timetable pattern of a line, with its scheduled time
+    from the pattern's first stop. Modelled as an object rather than a plain
+    link because it carries properties of its own. Timetable-only: none exist
+    for London.
+  identify_by: [operatorRef, lineStopOnLine, direction, patternId, sequence]
+  relationships:
+  - name: operatorRef
+    description: The National Operator Code of the operator whose pattern this is.
+    roles:
+    - concept: OperatorRef
+    multiplicity: ManyToOne
+    verbalizes: ['{LineStop} belongs to a pattern of operator {OperatorRef}']
+  # The old lineCallsAt, reversed: declared on the many side.
+  - name: lineStopOnLine
+    description: >-
+      The ordered running order. Traversing it in sequence yields the route
+      geometry the map draws.
+    roles:
+    - concept: Line
+    multiplicity: ManyToOne
+    verbalizes:
+    - '{LineStop} is served by {Line}'
+    - '{Line} calls at {LineStop}'
+  - name: direction
+    description: The direction of travel of the pattern.
+    roles:
+    - concept: Direction
+    multiplicity: ManyToOne
+    verbalizes: ['{LineStop} is on a pattern travelling {Direction}']
+  - name: patternId
+    description: >-
+      Unique only within (operator, line, direction), and not stable across
+      timetable refreshes.
+    roles:
+    - concept: Integer
+    multiplicity: ManyToOne
+    verbalizes: ['{LineStop} belongs to pattern {Integer}']
+  - name: sequence
+    description: The position of the stop in the pattern's running order.
+    roles:
+    - concept: Integer
+    multiplicity: ManyToOne
+    verbalizes: ['{LineStop} is at position {Integer} in its pattern']
+  - name: lineStopIsStop
+    description: The NaPTAN stop that is called at.
+    roles:
+    - concept: Stop
+    multiplicity: ManyToOne
+    verbalizes: ['{LineStop} is {Stop}']
+  - name: scheduledSecondsFromOrigin
+    description: Scheduled, not observed. Anchored on the pattern's first stop.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{LineStop} is scheduled {Float} seconds after the first stop']

@@ -704,9 +704,9 @@ def test_real_ontology_binds_cleanly_to_real_contracts_and_is_pinned(capsys):
     # these columns are optional in the positions contract and part of an identifier
     assert sorted(w.split(":")[0] for w in res.warnings) == [
         "Journey.journeyRef",
+        "Journey.journeyStartsAt.atcoCode",
         "Journey.operatorRef",
         "Journey.originAimedDeparture",
-        "Journey.originRef",
         "Operator.operatorRef",
         "Vehicle.vehicleOperatedBy.operatorRef",
     ]
@@ -729,11 +729,76 @@ def test_real_ontology_holds_the_positions_batch():
         "recordedAt", "lineId", "journeyRef", "delaySeconds", "delaySource", "ragStatus",
         "predictedArrival", "remainingKm",
     }
-    # no lineId or destinationRef: the links to Line and Stop replace them (#80)
+    # the foreign keys are links now: no lineId, originRef or destinationRef
     assert relationships["Journey"] == {
-        "operatorRef", "journeyRef", "originRef", "originAimedDeparture", "direction",
-        "destinationAimedArrival", "isCircular",
+        "operatorRef", "journeyRef", "journeyStartsAt", "originAimedDeparture", "direction",
+        "destinationAimedArrival", "journeyOnLine", "journeyEndsAt", "isCircular",
     }
+
+
+def test_real_ontology_holds_the_gtfs_batch():
+    ontology = yaml.safe_load((CONTRACTS_DIR / "ontology.ossie.yaml").read_text())
+    concepts = {c["concept"]: c for c in ontology["ontology"]}
+    targets = {
+        name: {r["name"]: r["roles"][0]["concept"] for r in concepts[name]["relationships"]}
+        for name in ("Journey", "Line", "Stop", "LineStop")
+    }
+    assert targets["Line"] == {"lineId": "ServiceNumber"}
+    assert targets["Stop"] == {
+        "atcoCode": "AtcoCode", "stopName": "String", "localityName": "String",
+        "latitude": "Float", "longitude": "Float",
+    }
+    assert targets["LineStop"] == {
+        "operatorRef": "OperatorRef", "lineStopOnLine": "Line", "direction": "Direction",
+        "patternId": "Integer", "sequence": "Integer", "lineStopIsStop": "Stop",
+        "scheduledSecondsFromOrigin": "Float",
+    }
+    assert concepts["LineStop"]["identify_by"] == [
+        "operatorRef", "lineStopOnLine", "direction", "patternId", "sequence",
+    ]
+    links = ("journeyOnLine", "journeyStartsAt", "journeyEndsAt")
+    assert [targets["Journey"][link] for link in links] == ["Line", "Stop", "Stop"]
+    sidecar = yaml.safe_load(SIDECAR.read_text())
+    assert sidecar["functions"]["routeGeometry"]["implementation"] == "backend/app.py::route"
+    assert sidecar["display_unread"]["LineStop.lineStopOnLine"]["orderBy"] == "sequence"
+
+
+def test_real_line_calls_at_declared_from_the_one_side_fails(tmp_path):
+    """lineCallsAt as the old file had it (Line to LineStop) is one-to-many, never ManyToOne."""
+    onto, mapping, model = (
+        yaml.safe_load((CONTRACTS_DIR / f"{n}.ossie.yaml").read_text())
+        for n in ("ontology", "mapping", "metrics")
+    )
+    next(c for c in onto["ontology"] if c["concept"] == "Line")["relationships"].append(
+        rel("lineCallsAt", "LineStop")
+    )
+    line_stop = refs(
+        operatorRef="LineStop.operatorRef",
+        lineStopOnLine="LineStop.lineId",
+        direction="LineStop.direction",
+        patternId="LineStop.patternId",
+        sequence="LineStop.sequence",
+    )
+    next(c for c in mapping["concept_mappings"] if c["concept"] == "Line")["link_mappings"].append(
+        {
+            "object_mapping": {"referent_mappings": refs(lineId="LineStop.lineId")},
+            "children": [
+                {"relationship": "lineCallsAt", "object_mapping": {"referent_mappings": line_stop}}
+            ],
+        }
+    )
+    files = []
+    for name, document in (("ontology", onto), ("mapping", mapping), ("metrics", model)):
+        files.append(tmp_path / f"{name}.ossie.yaml")
+        files[-1].write_text(yaml.safe_dump(document, sort_keys=False))
+    contracts = {
+        alias: yaml.safe_load((CONTRACTS_DIR / name).read_text())
+        for alias, name in ontology_check.CONTRACT_FILES.items()
+    }
+    res = validate.Result()
+    ontology_check.check(*files, SIDECAR, contracts, res)
+    assert len(res.failures) == 1, res.failures
+    assert_fails(res, "Line.lineCallsAt", "wrong side", "LineStop")
 
 
 def test_unknown_concept_type_fails(tmp_path):
@@ -1073,6 +1138,7 @@ def test_real_sidecar_points_both_estimators_at_the_shared_predict_function():
     assert [f["displayName"] for f in sidecar["functions"].values()] == [
         "Rate a vehicle's punctuality",
         "Predict arrival time",
+        "Route geometry",
     ]
 
 
