@@ -1,3 +1,7 @@
+*[Ontology]: The description of what the things in this domain are, how they relate and which values they can take
+*[ontology]: The description of what the things in this domain are, how they relate and which values they can take
+*[Ontology sidecar]: The companion to the ontology holding what the ontology's open standard has no place for
+*[ontology sidecar]: The companion to the ontology holding what the ontology's open standard has no place for
 *[Position report]: One raw row from the live feed: where a vehicle says it is, polled about every 60 seconds
 *[position report]: One raw row from the live feed: where a vehicle says it is, polled about every 60 seconds
 *[Ping]: One vehicle's usable position in a 3-minute bucket; the unit segmentation works on

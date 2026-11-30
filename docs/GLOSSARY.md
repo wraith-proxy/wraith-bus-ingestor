@@ -4,6 +4,16 @@ Ingests live bus positions for Great Britain, joins them to published timetables
 
 ## Language
 
+### Meaning
+
+**Ontology**:
+The description of what the things in this domain are, how they relate and which values they can take.
+_Avoid_: object model, data model, schema
+
+**Ontology sidecar**:
+The companion to the ontology holding what the ontology's open standard has no place for.
+_Avoid_: extension, overlay, second ontology
+
 ### Positions and vehicles
 
 **Position report**:

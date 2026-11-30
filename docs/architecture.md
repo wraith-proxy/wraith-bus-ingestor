@@ -194,5 +194,7 @@ stack-wide restart.
 
 `contracts/` holds six Open Data Contract Standard (ODCS) specs — the raw
 ingest table, the extract Parquet, the staging (CDP) and intermediate (FDP)
-layers, the marts the API reads, and the GTFS timetable — plus a Foundry-style
-ontology layered over them. See [Contracts](contracts.md).
+layers, the marts the API reads, and the GTFS timetable — plus an Apache Ossie
+ontology bound to them, with a local ontology sidecar. See
+[Contracts](contracts.md) and
+[ADR-0013](adr/0013-ontology-moves-to-apache-ossie-with-a-local-sidecar.md).

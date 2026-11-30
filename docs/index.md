@@ -15,7 +15,7 @@ through to the API contract.
 | `dbt/` | Staging → intermediate → marts, DuckDB-backed |
 | `backend/` | The Flask API |
 | `archiver/` | Moves aged-out partitions to cold storage, doesn't delete |
-| `contracts/` | ODCS data contracts + a Foundry-style ontology |
+| `contracts/` | ODCS data contracts + an Apache Ossie ontology |
 
 ## Where to look next
 
