@@ -2,13 +2,12 @@
 
     python3 ops/stream_compare.py [--since ISO8601] [--hours 6] [--tolerance 0.005] [--questdb URL]
 
-The two tables count differently, so the comparison is on what both can agree on. The
-shadow's designated timestamp is the record time (SIRI RecordedAtTime), and a record the
-feed repeats across polls collapses to one row there (dedup on timestamp, operator, bus_id).
-The live table stamps each row with its receive time and keeps one row per poll. So per
-hour of record time: live = distinct (operator, bus_id, recorded_at) in bus_positions,
-shadow = rows in bus_positions_stream. The window is the last full hours ending 10 minutes
-ago (late records have arrived).
+Both tables keep one row per poll (the live one stamped with receive time, the shadow with
+publish time), so a record the feed repeats across polls is in each several times. The
+comparison is per hour of record time (SIRI RecordedAtTime), distinct
+(operator, bus_id, recorded_at) in bus_positions against the same in bus_positions_stream,
+which also makes a replayed or doubled poll harmless. The window is the last full hours ending
+10 minutes ago (late records have arrived).
 
 When the stream started inside the window, pass its start as --since: only hours that start
 at or after it are compared, so a partial first hour never counts. The start cannot be
@@ -39,7 +38,7 @@ TOLERANCE = 0.005
 HOUR = timedelta(hours=1)
 # How long a record may take to arrive: the window ends this far before now.
 SETTLE = timedelta(minutes=10)
-# The live table is partitioned by receive time, not record time; this bounds the scan to
+# Both tables are partitioned by arrival time, not record time; this bounds the scan to
 # rows received within this slack of the hour they were recorded in (device clocks run a
 # little fast or slow, and a bus that was offline reports late).
 RECEIVE_SLACK = timedelta(hours=1)
@@ -52,7 +51,7 @@ class HourResult:
     Attributes:
         hour: Start of the hour of record time (UTC).
         live: Distinct Position reports in the live table.
-        shadow: Rows in the shadow table.
+        shadow: Distinct Position reports in the shadow table.
         diff: (shadow - live) / live; 0 when both are 0, infinite when only live is 0.
         ok: Whether |diff| is within the tolerance.
     """
@@ -119,7 +118,7 @@ def compare(live, shadow, since=None, tolerance=TOLERANCE):
 
     Args:
         live: Hour start -> distinct live Position reports.
-        shadow: Hour start -> shadow rows (an absent hour counts as 0).
+        shadow: Hour start -> distinct shadow Position reports (an absent hour counts as 0).
         since: When the stream started (aware), or None to compare every hour given.
         tolerance: Largest allowed |shadow - live| / live.
 
@@ -191,18 +190,14 @@ def counts(questdb, start, end, shadow_table=SHADOW_TABLE):
     hour = start
     while hour < end:
         nxt = hour + HOUR
-        ((live[hour],),) = _sql(
-            questdb,
-            "select count() from (select distinct operator, bus_id, recorded_at "
-            f"from {LIVE_TABLE} where timestamp >= '{_iso(hour - RECEIVE_SLACK)}' "
-            f"and timestamp < '{_iso(nxt + RECEIVE_SLACK)}' "
-            f"and recorded_at >= {_ms(hour)} and recorded_at < {_ms(nxt)})",
-        )
-        ((shadow[hour],),) = _sql(
-            questdb,
-            f"select count() from {shadow_table} "
-            f"where timestamp >= '{_iso(hour)}' and timestamp < '{_iso(nxt)}'",
-        )
+        for table, found in ((LIVE_TABLE, live), (shadow_table, shadow)):
+            ((found[hour],),) = _sql(
+                questdb,
+                "select count() from (select distinct operator, bus_id, recorded_at "
+                f"from {table} where timestamp >= '{_iso(hour - RECEIVE_SLACK)}' "
+                f"and timestamp < '{_iso(nxt + RECEIVE_SLACK)}' "
+                f"and recorded_at >= {_ms(hour)} and recorded_at < {_ms(nxt)})",
+            )
         hour = nxt
     return live, shadow
 

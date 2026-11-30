@@ -42,14 +42,16 @@ is shared: QuestDB, OSRM and the nightly build already compete for its RAM.
    `auto.register.schemas=false`. The gate generates the schema, checks it for
    compatibility against the registry, and only then registers it. The subject
    `bus-positions-value` is set to BACKWARD.
-5. **Record time, not receive time.** The live table's designated timestamp is
-   QuestDB's receive time, because the ingestor sends no ILP timestamp, so it
-   keeps one row per poll. The Avro record carries the record time (SIRI
-   RecordedAtTime), and the shadow table `bus_positions_stream` uses it as its
-   designated timestamp, with `DEDUP UPSERT KEYS(timestamp, operator, bus_id)`
-   (#90). A dead bus whose last report is republished poll after poll collapses
-   to one row there. Replaying the topic overwrites rows rather than adding
-   them: at-least-once delivery into an idempotent sink.
+5. **Publish time, not record time** (amended 2026-11-30). The shadow table
+   `bus_positions_stream` uses the Kafka record's timestamp as its designated
+   timestamp, with `DEDUP UPSERT KEYS(timestamp, operator, bus_id)`. It keeps one
+   row per poll, like the live table, and the record time (SIRI RecordedAtTime)
+   stays in `recorded_at`. A replayed record carries the same Kafka timestamp, so
+   it overwrites its row: at-least-once delivery into an idempotent sink. The
+   original decision stamped rows with the record time, so that a republished
+   report collapsed to one row (#90). Reports arrive hours old, so nearly every
+   batch merged into the middle of the day's partition: QuestDB wrote 675 rows for
+   each row it received, saturated the SSD and set off false alerts.
 6. **Dead letters, not retries, for what can never succeed.** A record that
    fails Avro serialisation (produce stage) or can never be written (consume
    stage) becomes a dead letter: raw bytes to `bus-positions-dlq`, and a row in
@@ -99,7 +101,7 @@ is Apache-2.0 and the bundled librdkafka BSD-2-Clause (#88).
 - A contract change now also needs a regenerated Avro schema and a deliberate
   registration; a change that breaks BACKWARD compatibility is refused by the
   registry.
-- The shadow table and the live table use different timestamps (record time
+- The shadow table and the live table use different timestamps (publish time
   against receive time), so any comparison between them must allow for that
   and is not an exact row match.
 - Dead letters are at least once on the DLQ topic: if the table write fails after the

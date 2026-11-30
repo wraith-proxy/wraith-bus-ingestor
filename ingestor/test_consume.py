@@ -1,7 +1,9 @@
 """Seam A: the shadow table's DDL and the consumer's failure classification, no services."""
 
 import re
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -31,7 +33,7 @@ def test_shadow_ddl_columns_are_exactly_the_contracts():
     assert columns == _contract_columns()
 
 
-def test_shadow_ddl_is_an_idempotent_wal_dedup_table_on_record_time():
+def test_shadow_ddl_is_an_idempotent_wal_dedup_table_on_publish_time():
     ddl = consume.shadow_ddl("t")
 
     assert ddl.startswith("CREATE TABLE IF NOT EXISTS t (bus_id SYMBOL, lat FLOAT,")
@@ -39,6 +41,33 @@ def test_shadow_ddl_is_an_idempotent_wal_dedup_table_on_record_time():
         "timestamp(timestamp) PARTITION BY DAY TTL 3 DAYS WAL "
         "DEDUP UPSERT KEYS(timestamp, operator, bus_id);"
     )
+
+
+def test_shadow_rows_are_stamped_with_publish_time_so_writes_only_append(monkeypatch):
+    # Reports arrive hours old: stamped with record time, every batch merged into the middle
+    # of the day's partition (675x write amplification, disk saturated, 2026-11-30).
+    published_ms, recorded = 1795947400000, datetime(2026, 11, 29, 1, 0, tzinfo=UTC)
+    row = dict.fromkeys(name for name, _ in consume.SHADOW_COLUMNS)
+    row |= {"bus_id": "T1", "line": "X5", "operator": "TEST", "lat": 52.0, "lon": 0.1}
+    row |= {"bearing": 0.0, "recorded_at": recorded}
+    msg = SimpleNamespace(
+        value=lambda: b"", topic=lambda: "t", timestamp=lambda: (1, published_ms)
+    )
+    bodies = []
+    ok = SimpleNamespace(raise_for_status=lambda: None)
+    monkeypatch.setattr(consume.requests, "post", lambda *a, **k: bodies.append(k["data"]) or ok)
+    shadow = consume.ShadowConsumer(
+        None,
+        lambda value, ctx: row,
+        consume.QuestSink("http://q", "t"),
+        SimpleNamespace(record=lambda letters: None),
+    )
+
+    assert shadow._process([msg]) == 1
+
+    line = bodies[0].decode().strip()
+    assert line.endswith(f" {published_ms}000000")
+    assert f"recorded_at={int(recorded.timestamp() * 1000)}i" in line
 
 
 def test_dead_letter_ddl_is_an_idempotent_wal_table_bounded_to_thirty_days():
