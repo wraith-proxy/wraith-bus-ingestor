@@ -407,6 +407,20 @@ def test_relationship_a_sidecar_function_computes_needs_no_mapping(tmp_path):
     assert case.run(tmp_path).failures == []
 
 
+def test_dataset_no_mapping_uses_fails(tmp_path):
+    case = Case()
+    case.model["datasets"].append(dataset("Spare", n="n"))
+    res = case.run(tmp_path)
+    assert res.failures == ["Spare: completeness: no mapping uses this dataset"]
+
+
+def test_dataset_field_no_mapping_uses_fails(tmp_path):
+    case = Case()
+    case.model["datasets"][1]["fields"].append({"name": "x", "expression": {"sql": "n"}})
+    res = case.run(tmp_path)
+    assert res.failures == ["Thing.x: completeness: no mapping uses this field"]
+
+
 # --- type fit and declared casts ------------------------------------------------------------
 
 
@@ -714,7 +728,7 @@ def test_real_ontology_binds_cleanly_to_real_contracts_and_is_pinned(capsys):
         "Vehicle.vehicleOperatedBy.operatorRef",
     ]
     assert "optional per the contract" in capsys.readouterr().out
-    for path in (*files[:2], SIDECAR):
+    for path in (*files, SIDECAR):
         head = "\n".join(path.read_text().splitlines()[:10])
         assert "e53fda3c61ebe1bfb169e2c341529426fb348ee7" in head
         assert "c6ecd781c3ec43326432b00a938e5bfe24584877" in head
@@ -809,7 +823,7 @@ def test_real_ontology_holds_the_marts_batch():
 
 
 def test_real_line_calls_at_declared_from_the_one_side_fails(tmp_path):
-    """lineCallsAt as the old file had it (Line to LineStop) is one-to-many, never ManyToOne."""
+    """lineCallsAt on the one side (Line to LineStop) is one-to-many, never ManyToOne."""
     onto, mapping, model = (
         yaml.safe_load((CONTRACTS_DIR / f"{n}.ossie.yaml").read_text())
         for n in ("ontology", "mapping", "metrics")
@@ -1378,10 +1392,12 @@ def test_link_subject_with_swapped_identifier_columns_fails(tmp_path):
 
 
 def test_link_subject_reading_the_same_columns_through_another_dataset_passes(tmp_path):
+    """A join table counts as used through its link mapping alone."""
     case = Case()
     case.model["datasets"].append(dataset("Join", ownerRef="owner", code="code", n="n"))
     link = case.thing["link_mappings"][0]
-    link.update(yaml.safe_load(yaml.safe_dump(link).replace("Thing.", "Join.")))
+    joined = yaml.safe_load(yaml.safe_dump(link).replace("Thing.", "Join."))
+    case.thing["link_mappings"].append(joined)
     assert case.run(tmp_path).failures == []
 
 
@@ -1447,6 +1463,11 @@ def real(name):
 
 def real_concepts():
     return {c["concept"]: c for c in real("ontology.ossie.yaml")["ontology"]}
+
+
+def test_real_vehicle_is_a_derived_view_not_row_grain():
+    """bus_positions rows are pings, many per vehicle: Vehicle must not claim them as its key."""
+    assert "Vehicle" not in real("ontology.sidecar.yaml")["row_grain"]
 
 
 def test_real_vehicle_working_matches_operator_and_line_and_says_it_is_ambiguous():

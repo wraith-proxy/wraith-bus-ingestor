@@ -468,7 +468,7 @@ customProperties:
   - property: upstreamContract
     value: contracts/bus-positions.odcs.yaml
   - property: ontology
-    value: contracts/wraith-bus-ingestor.ontology.yaml
+    value: contracts/ontology.ossie.yaml
   - property: detourFactor
     value: 1.30
   - property: detourFactorRationale

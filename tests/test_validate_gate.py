@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import duckdb
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 _SPEC = importlib.util.spec_from_file_location("validate", ROOT / "contracts" / "validate.py")
@@ -79,10 +80,11 @@ def test_no_ontology_skips_the_ontology_check(monkeypatch, tmp_path, capsys):
     assert "bind to contract columns" not in capsys.readouterr().out
 
 
-def test_missing_ossie_model_fails_without_a_traceback(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("flag", ["--ontology", "--mapping", "--sidecar", "--ossie"])
+def test_missing_ontology_file_fails_without_a_traceback(monkeypatch, tmp_path, capsys, flag):
     monkeypatch.setattr(validate, "DEFAULT_MARTS", str(tmp_path / "no-default.duckdb"))
     monkeypatch.setattr(validate, "DEFAULT_GTFS", None)
-    argv = ["validate.py", "--questdb", DEAD_QUESTDB, "--ossie", str(tmp_path / "gone.yaml")]
+    argv = ["validate.py", "--questdb", DEAD_QUESTDB, flag, str(tmp_path / "gone.yaml")]
     monkeypatch.setattr(sys, "argv", argv)
     assert validate.main() == 1
     assert "gone.yaml" in capsys.readouterr().out

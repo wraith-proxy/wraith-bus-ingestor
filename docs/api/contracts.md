@@ -255,10 +255,13 @@ Check live data against its ODCS contracts, and the ontology against both.
 A data contract nobody executes is a document. This runs the obligations:
 every declared object and property must exist with a compatible type, every
 required property must be non-null, every declared key must be unique, and
-every quality rule must hold. The Ossie ontology (see ontology_check) is checked
-against the contract files on every run, database or not.
+every quality rule must hold. The ontology (the Ossie ontology, mapping, semantic
+model and local sidecar; see ontology_check) is checked against the contract
+files on every run, database or not. --ontology, --mapping, --ossie and --sidecar
+replace those four files; a missing one is a failure, and only --no-ontology
+turns the check off.
 
-    contracts/validate.py                      # both contracts + the ontology
+    contracts/validate.py                      # all contracts + the ontology
     contracts/validate.py --contract contracts/bus-marts.odcs.yaml
     contracts/validate.py --marts /tmp/candidate.duckdb   # gate a rebuild
     contracts/validate.py --gtfs /tmp/candidate_gtfs.duckdb   # gate a GTFS refresh
@@ -666,53 +669,6 @@ Check one contract's objects, properties and quality rules against live data.
 
   The parsed contract.
 
-<a id="validate.validate_ontology"></a>
-
-### validate\_ontology
-
-```python
-def validate_ontology(path, contracts, res)
-```
-
-Validate the ontology against the contracts.
-
-Every ontology binding must resolve to a real contract property, and any
-enum stated in both places must agree. This is what stops the semantic layer
-drifting away from the data underneath it.
-
-**Arguments**:
-
-- `path` - Path to the ontology file.
-- `contracts` - Parsed contracts validated this run, by file basename.
-- `res` - Result that receives every pass, failure and skip.
-  
-
-**Returns**:
-
-  The parsed ontology.
-
-<a id="validate.validate_ossie_model"></a>
-
-### validate\_ossie\_model
-
-```python
-def validate_ossie_model(path, onto, contracts, res)
-```
-
-Validate the Ossie model against the ontology and the contracts.
-
-The Ossie model (objects, links, metrics) must agree with the Foundry-style ontology,
-which stays the source of bindings, and through it with the contracts: every dataset
-source names a real contract object, every field reads a real column and the column the
-Foundry binding names, relationships and metrics use only declared datasets and fields.
-
-**Arguments**:
-
-- `path` - Path to the Ossie model file.
-- `onto` - The parsed Foundry-style ontology, from validate_ontology.
-- `contracts` - Parsed contracts validated this run, by file basename.
-- `res` - Result that receives every pass, failure and skip.
-
 <a id="validate.check_generated"></a>
 
 ### check\_generated
@@ -748,10 +704,9 @@ def main()
 Run the validator from the command line.
 
 Reads sys.argv (see the module docstring for the options), connects to the
-engines that are available, validates each contract, then the ontology and
-Ossie model, then the Ossie ontology (ontology_check, which needs no engine),
-and prints a summary. With --generated it only checks generated
-dbt files for drift.
+engines that are available, validates each contract, then the ontology
+(ontology_check, which needs no engine), and prints a summary. With
+--generated it only checks generated dbt files for drift.
 
 **Returns**:
 
