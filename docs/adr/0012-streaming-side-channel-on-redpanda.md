@@ -43,15 +43,21 @@ is shared: QuestDB, OSRM and the nightly build already compete for its RAM.
    compatibility against the registry, and only then registers it. The subject
    `bus-positions-value` is set to BACKWARD.
 5. **Publish time, not record time** (amended 2026-11-30). The shadow table
-   `bus_positions_stream` uses the Kafka record's timestamp as its designated
+   `bus_positions_stream` uses the Kafka record's time as its designated
    timestamp, with `DEDUP UPSERT KEYS(timestamp, operator, bus_id)`. It keeps one
    row per poll, like the live table, and the record time (SIRI RecordedAtTime)
-   stays in `recorded_at`. A replayed record carries the same Kafka timestamp, so
+   stays in `recorded_at`. A replayed record carries the same timestamp and offset, so
    it overwrites its row: at-least-once delivery into an idempotent sink. The
    original decision stamped rows with the record time, so that a republished
    report collapsed to one row (#90). Reports arrive hours old, so nearly every
    batch merged into the middle of the day's partition: QuestDB wrote 675 rows for
    each row it received, saturated the SSD and set off false alerts.
+   Amended again the same day: the Kafka timestamp is in milliseconds and about 13
+   records share each one, so a batch started on the stamp the last one ended on
+   and dedup still rewrote the partition tail (637x). The stamp is now the publish
+   second plus the offset as microseconds (`shadow_stamp_us`): unique, forward-moving
+   and replay-stable, measured at 1x in steady state on a 200k-row test table. It
+   steps back once per million offsets, one tail rewrite each time.
 6. **Dead letters, not retries, for what can never succeed.** A record that
    fails Avro serialisation (produce stage) or can never be written (consume
    stage) becomes a dead letter: raw bytes to `bus-positions-dlq`, and a row in

@@ -69,11 +69,11 @@ def test_published_position_report_lands_in_the_shadow_table_exactly_once(live, 
     assert _consume_until_idle(names.env) == 1
 
     live.wait(lambda: live.wal_settled(names.table, 1), what="the shadow write to apply")
-    # The designated timestamp is the publish time (micros), not the record time.
+    # The designated timestamp is the publish second plus the offset (micros), not the
+    # record time.
     (msg,) = live.read_topic(names.topic, 1)
-    assert _rows(live, names.table) == [
-        [msg.timestamp()[1] * 1000, "T1", "TEST", ROW["recorded_at"]]
-    ]
+    stamp = consume.shadow_stamp_us(msg.timestamp()[1], msg.offset())
+    assert _rows(live, names.table) == [[stamp, "T1", "TEST", ROW["recorded_at"]]]
     assert live.committed(names.group, names.topic) == 1
 
 
