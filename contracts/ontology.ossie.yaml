@@ -151,19 +151,24 @@ ontology:
     description: >-
       Provenance, surfaced to the end user. Never the ETA regression --
       that model is ~7 minutes biased late and is not permitted to colour
-      the map.
+      the map. Null when there is no measured delay: the vehicle has arrived,
+      or neither method can give an honest reading.
     roles:
     - concept: DelaySource
     multiplicity: ManyToOne
     verbalizes: ['{Vehicle} delay was measured by {DelaySource}']
   - name: ragStatus
-    description: The vehicle's punctuality classification.
+    description: >-
+      The vehicle's punctuality classification. Never null; 'unknown' instead.
     roles:
     - concept: RagStatus
     multiplicity: ManyToOne
     verbalizes: ['{Vehicle} has punctuality status {RagStatus}']
   - name: predictedArrival
-    description: When the vehicle is predicted to arrive at its destination stop.
+    description: >-
+      When the vehicle is predicted to arrive at its destination stop. Null when
+      no estimate can be made: no timetable time, no usable model and no earlier
+      prediction.
     roles:
     - concept: DateTime
     multiplicity: ManyToOne
@@ -171,7 +176,8 @@ ontology:
   - name: remainingKm
     description: >-
       Straight-line distance to the destination stop, scaled by the 1.30 detour
-      factor to match how the model was fitted.
+      factor to match how the model was fitted. Null when the vehicle position
+      or the destination stop's location is unknown.
     roles:
     - concept: Float
     multiplicity: ManyToOne

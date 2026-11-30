@@ -10,6 +10,7 @@
 ---
 functions:
   rateVehicle:
+    displayName: Rate a vehicle's punctuality
     implementation: backend/app.py::predict
     computes: [Vehicle.delaySeconds, Vehicle.delaySource, Vehicle.ragStatus]
     description: >-
@@ -19,13 +20,14 @@ functions:
       -- for circular routes, arrived vehicles, stale journey records, and any
       delay exceeding a plausible fraction of the scheduled duration.
   predictArrival:
+    displayName: Predict arrival time
     implementation: backend/app.py::predict
     computes: [Vehicle.predictedArrival, Vehicle.remainingKm]
     description: >-
       Aimed arrival plus the measured delay where a delay is known; otherwise the
       regression, which is the only option for a vehicle with no timetable.
-      Resolves the model over a six-rung fallback chain from the finest grain to
-      a global fit.
+      Resolves the TravelTimeModel over a six-rung fallback chain from the finest
+      grain to a global fit.
 
 # Plain lists for agent consumers. Each repeats a value type's IN constraint, and the
 # check fails when the two differ.
@@ -33,7 +35,7 @@ enums:
   DelaySource: [progress_distance, progress_stops]
   RagStatus: [early, on_time, late, unknown]
 
-# Parked display metadata: it has no reader yet.
+# Parked display metadata: it has no reader yet. Nor has any function's displayName.
 display_unread:
   Vehicle:
     displayName: Vehicle

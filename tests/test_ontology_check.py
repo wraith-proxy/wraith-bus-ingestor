@@ -1046,6 +1046,97 @@ def test_real_sidecar_points_both_estimators_at_the_shared_predict_function():
         assert sidecar["functions"][name]["implementation"] == "backend/app.py::predict"
     assert "Vehicle" not in sidecar.get("row_grain", [])  # a derived view, many pings each
     assert "no reader yet" in SIDECAR.read_text()
+    assert "TravelTimeModel" in sidecar["functions"]["predictArrival"]["description"]
+    assert [f["displayName"] for f in sidecar["functions"].values()] == [
+        "Rate a vehicle's punctuality",
+        "Predict arrival time",
+    ]
+
+
+def test_real_computed_relationships_say_when_they_are_null():
+    onto = yaml.safe_load((CONTRACTS_DIR / "ontology.ossie.yaml").read_text())
+    vehicle = next(c for c in onto["ontology"] if c["concept"] == "Vehicle")
+    said = {r["name"]: r["description"] for r in vehicle["relationships"]}
+    for name in ("delaySeconds", "delaySource", "predictedArrival", "remainingKm"):
+        assert "Null when" in said[name], name
+    assert "Never null" in said["ragStatus"] and "'unknown'" in said["ragStatus"]
+
+
+# --- duplicates are never silently merged ---------------------------------------------------
+
+
+@pytest.mark.parametrize("stem", ["o", "mapping", "model", "sidecar"])
+def test_duplicate_yaml_key_fails_in_every_file(tmp_path, stem):
+    case = Case()
+    docs = {"o": case.onto, "mapping": case.mapping, "model": case.model, "sidecar": {}}
+    text = yaml.safe_dump(docs[stem]) if docs[stem] else ""
+    raw = {stem: text + "description: a\ndescription: b\n"}
+    assert_fails(case.run(tmp_path, raw=raw), f"{stem}.yaml", "duplicate key 'description'")
+
+
+def test_duplicate_enum_list_item_fails(tmp_path):
+    res = listed({"Code": ["a", "b", "a"]}).run(tmp_path)
+    assert_fails(res, "Code", "enums", "more than once", "'a'")
+
+
+# --- computes is only for what nothing else supplies ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "computed, why",
+    [("Thing.n", "mapped"), ("Thing.code", "identif"), ("Owner.ownerRef", "identif")],
+)
+def test_computes_naming_a_mapped_or_identifier_relationship_fails(tmp_path, computed, why):
+    case = Case()
+    case.sidecar = {"functions": {"f": function(computes=[computed])}}
+    assert_fails(case.run(tmp_path), "f", "computes", repr(computed), why)
+
+
+# --- hostile input fails, never tracebacks --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "display_unread: {Thing: {renderHints: 2020-13-45}}\n",
+        "display_unread: {Thing: {renderHints: " + "[" * 3000 + "]" * 3000 + "}}\n",
+        "? [a]\n: b\n",
+    ],
+    ids=["bad date", "deep nesting", "unhashable key"],
+)
+def test_unloadable_sidecar_fails(tmp_path, text):
+    assert_fails(Case().run(tmp_path, raw={"sidecar": text}), "sidecar.yaml", "load")
+
+
+@pytest.mark.parametrize(
+    "implementation", ["a\x00b.py::serve", "x" * 5000 + ".py::serve"], ids=["NUL", "too long"]
+)
+def test_pointer_the_filesystem_rejects_fails(tmp_path, implementation):
+    assert_fails(pointing(tmp_path, implementation), "f", "implementation")
+
+
+# --- a symbol is what Python would define, not text that looks like it -----------------------
+
+
+@pytest.mark.parametrize(
+    "source", ['X = """\ndef serve():\n"""\n', "def serve(:\n", "\x00", "if X:\n    pass\n"]
+)
+def test_symbol_python_would_not_define_fails(tmp_path, source):
+    assert_fails(pointing(tmp_path, "pkg/mod.py::serve", source), "f", "implementation")
+
+
+def test_pointer_to_a_non_python_file_fails(tmp_path):
+    (tmp_path / "notes.md").write_text("def serve():\n    pass\n")
+    assert_fails(pointing(tmp_path, "notes.md::serve"), "f", "implementation", "Python")
+
+
+# --- function display names are parked too --------------------------------------------------
+
+
+def test_function_may_carry_a_display_name(tmp_path):
+    case = Case()
+    case.sidecar = {"functions": {"f": function(displayName="Do the thing")}}
+    assert case.run(tmp_path).failures == []
 
 
 # --- guards ---------------------------------------------------------------------------------

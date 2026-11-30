@@ -9,6 +9,7 @@ Ossie's own validator checks neither completeness nor the expression text, so th
 module does both.
 """
 
+import ast
 import re
 from collections import namedtuple
 from pathlib import Path
@@ -173,7 +174,9 @@ _MODEL = _Obj(
 
 # The sidecar is closed: it holds no bindings and no nullability.
 _FUNCTION = _Obj(
-    "function", {"implementation": str}, {"computes": _List(str), "description": None}
+    "function",
+    {"implementation": str},
+    {"computes": _List(str), "description": None, "displayName": str},
 )
 # Display entry keys whose value names a relationship of the entry's concept.
 _DISPLAY_POINTERS = ("titleProperty", "orderBy")
@@ -251,15 +254,31 @@ def check(ontology, mapping, model, sidecar, contracts, res, repo=ROOT):
         )
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    # SafeLoader keeps the last of two equal keys, silently dropping what the first said.
+    def construct_mapping(self, node, deep=False):
+        seen = []
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                continue
+            key = self.construct_object(key_node, deep=True)
+            if key in seen:
+                line = key_node.start_mark.line + 1
+                raise yaml.YAMLError(f"duplicate key {key!r} at line {line}")
+            seen.append(key)
+        return super().construct_mapping(node, deep)
+
+
 def _load(path, shape, res):
     """Read one YAML file and check its shape, recording every problem as a failure."""
     name = Path(path).name
     try:
-        doc = yaml.safe_load(Path(path).read_text())
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        doc = yaml.load(Path(path).read_text(), Loader=_UniqueKeyLoader)
+        _walk(shape, doc, name, name, res)
+    # ValueError: bad encoding or scalar (2020-13-45). RecursionError: absurd or cyclic nesting.
+    except (OSError, ValueError, RecursionError, yaml.YAMLError) as exc:
         res.fail(name, f"load: {' '.join(str(exc).split())}")
         return None
-    _walk(shape, doc, name, name, res)
     return doc
 
 
@@ -510,26 +529,39 @@ def _check_nullability(binder, res):
 
 
 def _check_functions(binder, functions, repo, res):
-    """Pointers name a top-level def or class under `repo`; `computes` names relationships."""
+    """Pointers name real Python symbols; `computes` only what nothing else supplies."""
     for name, function in functions.items():
-        match = _POINTER_RE.fullmatch(function["implementation"])
-        if not match:
-            res.fail(name, f"implementation {function['implementation']!r} is not path::symbol")
-        else:
-            file, symbol = match["file"], match["symbol"]
-            source = (repo / file).resolve()
-            if not (source.is_relative_to(repo.resolve()) and source.is_file()):
-                res.fail(name, f"implementation file {file!r} does not exist in the repository")
-            elif not re.search(
-                rf"^(?:async\s+)?(?:def|class)\s+{symbol}\b",
-                source.read_text(errors="replace"),
-                re.MULTILINE,
-            ):
-                res.fail(name, f"implementation symbol {symbol!r} not defined in {file}")
+        if problem := _pointer_problem(function["implementation"], repo):
+            res.fail(name, f"implementation {problem}")
         for computed in function.get("computes", []):
             concept, _, relation = computed.partition(".")
             if binder.relationship(concept, relation) is None:
                 res.fail(name, f"computes names no relationship: {computed!r}")
+            elif relation in binder.concepts[concept].get("identify_by", []):
+                res.fail(name, f"computes {computed!r}, which identifies {concept}")
+            elif (concept, relation) in binder.mapped:
+                res.fail(name, f"computes {computed!r}, which is already mapped")
+
+
+def _pointer_problem(pointer, repo):
+    """Why `path::symbol` names no top-level def or class of a Python file under `repo`."""
+    match = _POINTER_RE.fullmatch(pointer)
+    if not match:
+        return f"{pointer!r} is not path::symbol"
+    file, symbol = match["file"], match["symbol"]
+    if not file.endswith(".py"):
+        return f"file {file!r} is not a Python file"
+    try:
+        source = (repo / file).resolve()
+        if not (source.is_relative_to(repo.resolve()) and source.is_file()):
+            return f"file {file!r} does not exist in the repository"
+        body = ast.parse(source.read_bytes()).body
+    except (OSError, ValueError, SyntaxError, RecursionError) as exc:
+        return f"file {file!r} cannot be read as Python: {exc}"
+    defines = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    if not any(isinstance(node, defines) and node.name == symbol for node in body):
+        return f"symbol {symbol!r} not defined in {file}"
+    return None
 
 
 def _check_enums(binder, enums, res):
@@ -546,6 +578,8 @@ def _check_enums(binder, enums, res):
             res.fail(name, "enums: IN value type has no list in the sidecar")
             continue
         listed = set(enums[name])
+        if repeated := sorted(v for v in listed if enums[name].count(v) > 1):
+            res.fail(name, f"enums: list has {repeated} more than once")
         if extra := listed - values:
             res.fail(name, f"enums: list has {sorted(extra)} which the constraint forbids")
         if missing := values - listed:
