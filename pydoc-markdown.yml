@@ -19,7 +19,7 @@ loaders:
   # Contracts
   - type: python
     search_path: [contracts]
-    modules: [avsc, policy, validate]
+    modules: [avsc, ontology_check, policy, validate]
   # GTFS
   - type: python
     search_path: [gtfs]
@@ -105,6 +105,8 @@ renderer:
       contents:
         - 'avsc'
         - 'avsc.*'
+        - 'ontology_check'
+        - 'ontology_check.*'
         - 'policy'
         - 'policy.*'
         - 'validate'

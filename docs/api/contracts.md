@@ -102,6 +102,49 @@ Command-line entry point: `run` writes the schema, `check` reports drift.
 
   Process exit code: 1 when `check` finds a problem, otherwise 0.
 
+<a id="ontology_check"></a>
+
+## ontology\_check
+
+Prove the Ossie ontology is bound to the data contracts, link by link.
+
+The binding chain is: ontology concept, mapping, Ossie dataset field, contract column.
+`check` walks it over four files (ontology, mapping, semantic model, optional sidecar)
+and the parsed contracts. It reads YAML only: no database is needed, none is touched.
+
+Pinned to apache/ossie e53fda3c61ebe1bfb169e2c341529426fb348ee7 (ontology 0.3.0.dev0).
+Ossie's own validator checks neither completeness nor the expression text, so this
+module does both.
+
+<a id="ontology_check.check"></a>
+
+### check
+
+```python
+def check(ontology,
+          mapping,
+          model,
+          sidecar,
+          contracts,
+          res,
+          repo=ROOT,
+          row_grain=())
+```
+
+Check the ontology, its mapping and the semantic model against the contracts.
+
+**Arguments**:
+
+- `ontology` - Path to the Ossie ontology file.
+- `mapping` - Path to the Ossie mapping file.
+- `model` - Path to the Ossie semantic model (datasets, fields, metrics).
+- `sidecar` - Path to the local sidecar, or None while there is none.
+- `contracts` - {dataset source alias: parsed contract}.
+- `res` - Result that receives every pass, warning and failure.
+- `repo` - Repository root the sidecar's function pointers resolve against.
+- `row_grain` - Entity concepts whose identifier must equal the contract object's
+  primaryKey (derived views are left out).
+
 <a id="policy"></a>
 
 ## policy
@@ -221,7 +264,8 @@ Check live data against its ODCS contracts, and the ontology against both.
 A data contract nobody executes is a document. This runs the obligations:
 every declared object and property must exist with a compatible type, every
 required property must be non-null, every declared key must be unique, and
-every quality rule must hold.
+every quality rule must hold. The Ossie ontology (see ontology_check) is checked
+against the contract files on every run, database or not.
 
     contracts/validate.py                      # both contracts + the ontology
     contracts/validate.py --contract contracts/bus-marts.odcs.yaml
@@ -295,6 +339,21 @@ Record and print an unmet obligation.
 - `detail` - Why it was not met.
 - `severity` - "info" records a warning that never fails the run; any
   other value records a failure.
+
+<a id="validate.Result.warn"></a>
+
+#### warn
+
+```python
+def warn(what, detail)
+```
+
+Record and print a warning, which never fails the run.
+
+**Arguments**:
+
+- `what` - Description of the obligation.
+- `detail` - What deserves attention.
 
 <a id="validate.Result.skip"></a>
 
@@ -699,7 +758,8 @@ Run the validator from the command line.
 
 Reads sys.argv (see the module docstring for the options), connects to the
 engines that are available, validates each contract, then the ontology and
-Ossie model, and prints a summary. With --generated it only checks generated
+Ossie model, then the Ossie ontology (ontology_check, which needs no engine),
+and prints a summary. With --generated it only checks generated
 dbt files for drift.
 
 **Returns**:

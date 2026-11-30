@@ -60,6 +60,8 @@ jobs:
         # YAML itself (yaml.safe_load runs eagerly, before any skip decision).
         # The gate that checks real data is dbt/build.sh, which runs this
         # same script against the live marts before every publish.
+        # The exception is the Ossie ontology binding check (ontology_check.py):
+        # it reads contract YAML only, so it runs in full here.
         run: python3 contracts/validate.py
       - name: Avro schema in sync (contract -> avsc)
         # contracts/bus-positions.avsc is generated from the bus-positions
