@@ -121,14 +121,7 @@ module does both.
 ### check
 
 ```python
-def check(ontology,
-          mapping,
-          model,
-          sidecar,
-          contracts,
-          res,
-          repo=ROOT,
-          row_grain=())
+def check(ontology, mapping, model, sidecar, contracts, res, repo=ROOT)
 ```
 
 Check the ontology, its mapping and the semantic model against the contracts.
@@ -142,8 +135,6 @@ Check the ontology, its mapping and the semantic model against the contracts.
 - `contracts` - {dataset source alias: parsed contract}.
 - `res` - Result that receives every pass, warning and failure.
 - `repo` - Repository root the sidecar's function pointers resolve against.
-- `row_grain` - Entity concepts whose identifier must equal the contract object's
-  primaryKey (derived views are left out).
 
 <a id="policy"></a>
 

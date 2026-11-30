@@ -928,7 +928,7 @@ def main():
                 bound[alias] = yaml.safe_load(fh)
         ontology_check.check(
             os.path.join(HERE, "ontology.ossie.yaml"), os.path.join(HERE, "mapping.ossie.yaml"),
-            args.ossie, None, bound, res)
+            args.ossie, os.path.join(HERE, "ontology.sidecar.yaml"), bound, res)
 
     if gate and "duckdb" not in engines:
         res.fail("gate", "the marts file requested with --marts is unavailable: nothing checked")
