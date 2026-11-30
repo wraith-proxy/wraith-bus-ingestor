@@ -28,6 +28,14 @@ functions:
       regression, which is the only option for a vehicle with no timetable.
       Resolves the TravelTimeModel over a six-rung fallback chain from the finest
       grain to a global fit.
+  routeGeometry:
+    displayName: Route geometry
+    implementation: backend/app.py::route
+    description: >-
+      Traverses lineCallsAt in sequence order to produce the polyline the map
+      draws. Straight lines between consecutive stops, not the road geometry,
+      and subject to the merged-route caveat on ServiceNumber. (lineCallsAt is
+      declared as LineStop.lineStopOnLine.)
 
 # Plain lists for agent consumers. Each repeats a value type's IN constraint, and the
 # check fails when the two differ.
@@ -68,6 +76,35 @@ display_unread:
     icon: route
     status: active
     titleProperty: journeyRef
+  Journey.journeyOnLine:
+    displayName: runs on
+  Journey.journeyStartsAt:
+    displayName: starts at
+  Journey.journeyEndsAt:
+    displayName: ends at
+  Line:
+    displayName: Line
+    pluralDisplayName: Lines
+    icon: signpost
+    status: active
+    titleProperty: lineId
+  Stop:
+    displayName: Stop
+    pluralDisplayName: Stops
+    icon: map-pin
+    status: active
+    titleProperty: stopName
+  LineStop:
+    displayName: Stop on a line
+    pluralDisplayName: Stops on lines
+    icon: list-ordered
+    status: active
+    titleProperty: lineStopIsStop
+  LineStop.lineStopOnLine:
+    displayName: served by
+    orderBy: sequence
+  LineStop.lineStopIsStop:
+    displayName: is
   Operator:
     displayName: Operator
     pluralDisplayName: Operators

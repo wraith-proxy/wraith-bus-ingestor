@@ -72,7 +72,7 @@ concept_mappings:
       expression: Journey.operatorRef
     - relationship: journeyRef
       expression: Journey.journeyRef
-    - relationship: originRef
+    - relationship: journeyStartsAt
       expression: Journey.originRef
     - relationship: originAimedDeparture
       expression: Journey.originAimedDeparture
@@ -83,7 +83,7 @@ concept_mappings:
         expression: Journey.operatorRef
       - relationship: journeyRef
         expression: Journey.journeyRef
-      - relationship: originRef
+      - relationship: journeyStartsAt
         expression: Journey.originRef
       - relationship: originAimedDeparture
         expression: Journey.originAimedDeparture
@@ -94,7 +94,7 @@ concept_mappings:
     - relationship: journeyRef
       object_mapping:
         expression: Journey.journeyRef
-    - relationship: originRef
+    - relationship: journeyStartsAt
       object_mapping:
         expression: Journey.originRef
     - relationship: originAimedDeparture
@@ -106,3 +106,97 @@ concept_mappings:
     - relationship: destinationAimedArrival
       object_mapping:
         expression: Journey.destinationAimedArrival
+    - relationship: journeyOnLine
+      object_mapping:
+        expression: Journey.lineId
+    - relationship: journeyEndsAt
+      object_mapping:
+        expression: Journey.destinationRef
+- concept: Line
+  object_mappings:
+  - referent_mappings:
+    - relationship: lineId
+      expression: Line.lineId
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: lineId
+        expression: Line.lineId
+    children:
+    - relationship: lineId
+      object_mapping:
+        expression: Line.lineId
+- concept: Stop
+  object_mappings:
+  - referent_mappings:
+    - relationship: atcoCode
+      expression: Stop.atcoCode
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: atcoCode
+        expression: Stop.atcoCode
+    children:
+    - relationship: atcoCode
+      object_mapping:
+        expression: Stop.atcoCode
+    - relationship: stopName
+      object_mapping:
+        expression: Stop.stopName
+    - relationship: localityName
+      object_mapping:
+        expression: Stop.localityName
+    - relationship: latitude
+      object_mapping:
+        expression: CAST(Stop.latitude AS DOUBLE)
+    - relationship: longitude
+      object_mapping:
+        expression: CAST(Stop.longitude AS DOUBLE)
+- concept: LineStop
+  object_mappings:
+  - referent_mappings:
+    - relationship: operatorRef
+      expression: LineStop.operatorRef
+    - relationship: lineStopOnLine
+      expression: LineStop.lineId
+    - relationship: direction
+      expression: LineStop.direction
+    - relationship: patternId
+      expression: LineStop.patternId
+    - relationship: sequence
+      expression: LineStop.sequence
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: operatorRef
+        expression: LineStop.operatorRef
+      - relationship: lineStopOnLine
+        expression: LineStop.lineId
+      - relationship: direction
+        expression: LineStop.direction
+      - relationship: patternId
+        expression: LineStop.patternId
+      - relationship: sequence
+        expression: LineStop.sequence
+    children:
+    - relationship: operatorRef
+      object_mapping:
+        expression: LineStop.operatorRef
+    - relationship: lineStopOnLine
+      object_mapping:
+        expression: LineStop.lineId
+    - relationship: direction
+      object_mapping:
+        expression: LineStop.direction
+    - relationship: patternId
+      object_mapping:
+        expression: LineStop.patternId
+    - relationship: sequence
+      object_mapping:
+        expression: LineStop.sequence
+    - relationship: lineStopIsStop
+      object_mapping:
+        expression: LineStop.atcoCode
+    - relationship: scheduledSecondsFromOrigin
+      object_mapping:
+        expression: LineStop.scheduledSecondsFromOrigin
