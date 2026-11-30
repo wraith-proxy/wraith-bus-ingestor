@@ -4,9 +4,15 @@
 A data contract nobody executes is a document. This runs the obligations:
 every declared object and property must exist with a compatible type, every
 required property must be non-null, every declared key must be unique, and
-every quality rule must hold.
+every quality rule must hold. The ontology (the Ossie ontology, mapping, semantic
+model and local sidecar; see ontology_check) is checked against the contract
+files on every run, database or not. With --contract it judges bindings into those
+contracts only (matched by file name, read from beside this script); the others are
+skipped and not even opened. --ontology, --mapping, --ossie and --sidecar
+replace those four files; a missing one is a failure, and only --no-ontology
+turns the check off.
 
-    contracts/validate.py                      # both contracts + the ontology
+    contracts/validate.py                      # all contracts + the ontology
     contracts/validate.py --contract contracts/bus-marts.odcs.yaml
     contracts/validate.py --marts /tmp/candidate.duckdb   # gate a rebuild
     contracts/validate.py --gtfs /tmp/candidate_gtfs.duckdb   # gate a GTFS refresh
@@ -28,13 +34,16 @@ import re
 import sys
 import urllib.parse
 import urllib.request
-from pathlib import Path
 
 import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)
+import ontology_check  # noqa: E402
+import ontology_shapes  # noqa: E402
+
 import hostenv  # noqa: E402
 
 DEFAULT_MARTS = os.path.join(ROOT, "dbt", "wraith_bus_ingestor.duckdb")
@@ -97,13 +106,23 @@ class Result:
             severity: "info" records a warning that never fails the run; any
                 other value records a failure.
         """
-        line = f"{what}: {detail}"
         if severity == "info":
-            self.warnings.append(line)
-            print(f"  \033[33mWARN\033[0m {line}")
+            self.warn(what, detail)
         else:
+            line = f"{what}: {detail}"
             self.failures.append(line)
             print(f"  \033[31mFAIL\033[0m {line}")
+
+    def warn(self, what, detail):
+        """Record and print a warning, which never fails the run.
+
+        Args:
+            what: Description of the obligation.
+            detail: What deserves attention.
+        """
+        line = f"{what}: {detail}"
+        self.warnings.append(line)
+        print(f"  \033[33mWARN\033[0m {line}")
 
     def skip(self, what, why):
         """Record and print an obligation that could not be judged.
@@ -459,302 +478,6 @@ def validate_contract(path, engines, res):
     return contract
 
 
-# Contract logicalTypes each ontology base type can faithfully hold (integer fits a Double,
-# a number does not fit an Integer). Base types not listed are not judged.
-_BASE_TYPE_HOLDS = {
-    "String": {"string"},
-    "Double": {"number", "integer"},
-    "Long": {"integer"},
-    "Integer": {"integer"},
-    "Boolean": {"boolean"},
-    "Timestamp": {"date"},
-    "GeoPoint": {"object"},
-}
-
-
-def _check_through(link, by_alias, unvalidated, res):
-    """Check that a link's `through` join table resolves.
-
-    A link's `through` join table must resolve: known contract alias, an object
-    that exists in it, and every named column present.
-    A contract not validated this run cannot be judged, which is not drift.
-    """
-    through = link.get("through")
-    if not through or through["contract"] in unvalidated:
-        return
-    name = link["apiName"]
-    schemas = by_alias.get(through["contract"])
-    if schemas is None:
-        res.fail(name, f"through references unknown contract alias {through['contract']!r}")
-        return
-    cols = schemas.get(through["object"])
-    if cols is None:
-        res.fail(name, f"through: contract has no object {through['object']!r}")
-        return
-    wanted = [through.get("fromProperty"), through.get("toProperty"),
-              *through.get("properties", [])]
-    missing = [c for c in wanted if c and c not in cols]
-    for col in missing:
-        res.fail(name, f"through: {through['object']} has no property {col!r}")
-
-
-def _check_pk_parity(obj, by_alias, unvalidated, res):
-    """Check primaryKey parity between an ontology object and its contract object.
-
-    The columns behind an object's primaryKey must be exactly the contract
-    object's primaryKey columns, for objects whose backingDatasets declare
-    `grain: row`. Skips what it cannot judge:
-    unbound keys, keys spread over several contract objects, or a contract
-    object that declares no primaryKey at all.
-    """
-    if not any(b.get("grain") == "row" for b in obj.get("backingDatasets", [])):
-        return  # derived view (distinct values, an aggregate): its key may differ
-    bindings = {p["apiName"]: p.get("binding") for p in obj.get("properties", [])}
-    keys = [bindings.get(k) for k in obj.get("primaryKey", [])]
-    if not keys or any(b is None for b in keys):
-        return
-    targets = {(b["contract"], b["object"]) for b in keys}
-    if len(targets) != 1:
-        return
-    alias, table = next(iter(targets))
-    if alias in unvalidated or table not in by_alias.get(alias, {}):
-        return
-    contract_pk = {n for n, p in by_alias[alias][table].items() if p.get("primaryKey")}
-    onto_pk = {b["property"] for b in keys}
-    if contract_pk and onto_pk != contract_pk:
-        res.fail(obj["apiName"],
-                 f"primaryKey maps to columns {sorted(onto_pk)} but the contract's "
-                 f"{table} primaryKey is {sorted(contract_pk)}")
-
-
-def validate_ontology(path, contracts, res):
-    """Validate the ontology against the contracts.
-
-    Every ontology binding must resolve to a real contract property, and any
-    enum stated in both places must agree. This is what stops the semantic layer
-    drifting away from the data underneath it.
-
-    Args:
-        path: Path to the ontology file.
-        contracts: Parsed contracts validated this run, by file basename.
-        res: Result that receives every pass, failure and skip.
-
-    Returns:
-        The parsed ontology.
-    """
-    onto = yaml.safe_load(open(path))
-    print(f"\n\033[1m{onto.get('name')} ontology v{onto.get('version')} "
-          f"({onto.get('status')})\033[0m")
-
-    by_alias = {}
-    unvalidated = set()
-    for entry in onto.get("contracts", []):
-        c = contracts.get(os.path.basename(entry["path"]))
-        if c is None:
-            # Not validated in this run (deselected, or its database is
-            # unavailable): its bindings cannot be judged, which is not drift.
-            res.skip(f"ontology bindings to {entry['alias']}", "contract not validated this run")
-            unvalidated.add(entry["alias"])
-            continue
-        by_alias[entry["alias"]] = {
-            o["name"]: {p["name"]: p for p in o.get("properties", [])}
-            for o in c.get("schema", [])
-        }
-
-    value_types = {v["apiName"]: v for v in onto.get("valueTypes", [])}
-    object_types = {o["apiName"]: o for o in onto.get("objectTypes", [])}
-    bound, failed_before = 0, len(res.failures)
-
-    for obj in onto.get("objectTypes", []):
-        for prop in obj.get("properties", []):
-            ref = f"{obj['apiName']}.{prop['apiName']}"
-            vt = prop.get("valueType")
-            if vt and vt not in value_types and vt not in _BASE_TYPE_HOLDS:
-                res.fail(ref, f"unknown valueType {vt!r}")
-            binding = prop.get("binding")
-            if not binding:
-                if not prop.get("computed"):
-                    res.fail(ref, "no binding and not marked computed")
-                continue
-            if binding["contract"] in unvalidated:
-                continue
-            schemas = by_alias.get(binding["contract"])
-            if schemas is None:
-                res.fail(ref, f"unknown contract alias {binding['contract']!r}")
-                continue
-            props = schemas.get(binding["object"])
-            if props is None:
-                res.fail(ref, f"contract has no object {binding['object']!r}")
-                continue
-            cprop = props.get(binding["property"])
-            if cprop is None:
-                res.fail(ref, f"{binding['object']} has no property {binding['property']!r}")
-                continue
-            bound += 1
-            # Where both sides state an enum, they must agree.
-            onto_enum = set(value_types.get(vt, {}).get("enum") or [])
-            c_enum = {e["value"] for e in (cprop.get("enum") or [])}
-            if onto_enum and c_enum:
-                extra = onto_enum - c_enum
-                if extra:
-                    res.fail(ref,
-                             f"valueType {vt} allows {sorted(extra)} which the contract does not")
-                missing = c_enum - onto_enum
-                if missing:
-                    res.fail(ref,
-                             f"contract allows {sorted(missing)} which valueType {vt} does not")
-
-            # Nullability must agree: the contract is the truth. A primary-key column is
-            # exempt (its null stream, if any, is handled by the key's own convention).
-            if not cprop.get("primaryKey"):
-                if cprop.get("required") and prop.get("nullable"):
-                    res.fail(ref, "marked nullable but the contract column is required")
-                elif not cprop.get("required") and not prop.get("nullable"):
-                    res.fail(ref, "contract column is not required, so the property "
-                                  "must be marked `nullable: true`")
-            # The valueType's base type must be one the contract column can hold,
-            # unless the binding declares `cast: true` (a deliberate conversion).
-            base = value_types.get(vt, {}).get("baseType", vt)
-            holds = _BASE_TYPE_HOLDS.get(base)
-            logical = cprop.get("logicalType")
-            if holds and logical and logical not in holds and not binding.get("cast"):
-                res.fail(ref, f"valueType {vt} ({base}) over contract logicalType "
-                              f"{logical!r}; declare `cast: true` on the binding if intended")
-            # Every example the contract gives must satisfy the valueType's pattern.
-            pattern = (value_types.get(vt, {}).get("constraints") or {}).get("pattern")
-            if pattern:
-                for ex in cprop.get("examples") or []:
-                    if not re.search(pattern, str(ex)):
-                        res.fail(ref, f"contract example {ex!r} does not match valueType "
-                                      f"{vt} pattern {pattern}")
-
-        for key in obj.get("primaryKey", []):
-            if key not in {p["apiName"] for p in obj.get("properties", [])}:
-                res.fail(obj["apiName"], f"primaryKey references unknown property {key!r}")
-        _check_pk_parity(obj, by_alias, unvalidated, res)
-        title = obj.get("titleProperty")
-        if title and title not in {p["apiName"] for p in obj.get("properties", [])}:
-            res.fail(obj["apiName"], f"titleProperty {title!r} is not a property")
-
-    for link in onto.get("linkTypes", []):
-        for side in ("from", "to"):
-            spec = link[side]
-            ot = object_types.get(spec["objectType"])
-            if ot is None:
-                res.fail(link["apiName"],
-                         f"{side} references unknown objectType {spec['objectType']!r}")
-            elif spec.get("property") and spec["property"] not in {
-                    p["apiName"] for p in ot.get("properties", [])}:
-                res.fail(link["apiName"],
-                         f"{side} references {spec['objectType']}.{spec['property']} "
-                         "which does not exist")
-        _check_through(link, by_alias, unvalidated, res)
-
-    # A function's `implementation: path::symbol` must name a real top-level def/class,
-    # so the pointer an agent follows cannot rot silently.
-    repo = Path(__file__).resolve().parent.parent
-    for fn in onto.get("functions", []):
-        impl = fn.get("implementation")
-        if not impl:
-            continue
-        rel, _, symbol = impl.partition("::")
-        src = repo / rel
-        if not src.is_file():
-            res.fail(fn["apiName"], f"implementation file {rel!r} does not exist")
-        elif not re.search(rf"^(?:async\s+)?(?:def|class)\s+{re.escape(symbol)}\b",
-                           src.read_text(), re.M):
-            res.fail(fn["apiName"], f"implementation symbol {symbol!r} not defined in {rel}")
-
-    if len(res.failures) == failed_before:
-        res.ok(f"{bound} ontology property bindings resolve; "
-               f"{len(onto.get('linkTypes', []))} link types consistent")
-    return onto
-
-
-_METRIC_REF_RE = re.compile(r"\b([A-Za-z_]\w*)\.([A-Za-z_]\w*)\b(?!\s*\()")
-
-
-def validate_ossie_model(path, onto, contracts, res):
-    """Validate the Ossie model against the ontology and the contracts.
-
-    The Ossie model (objects, links, metrics) must agree with the Foundry-style ontology,
-    which stays the source of bindings, and through it with the contracts: every dataset
-    source names a real contract object, every field reads a real column and the column the
-    Foundry binding names, relationships and metrics use only declared datasets and fields.
-
-    Args:
-        path: Path to the Ossie model file.
-        onto: The parsed Foundry-style ontology, from validate_ontology.
-        contracts: Parsed contracts validated this run, by file basename.
-        res: Result that receives every pass, failure and skip.
-    """
-    model = yaml.safe_load(open(path))
-    print(f"\n\033[1m{model.get('name')} Ossie model v{model.get('version')}\033[0m")
-    by_alias, unvalidated = {}, set()
-    for entry in onto.get("contracts", []):
-        c = contracts.get(os.path.basename(entry["path"]))
-        if c is None:
-            unvalidated.add(entry["alias"])
-            res.skip(f"ossie bindings to {entry['alias']}", "contract not validated this run")
-            continue
-        by_alias[entry["alias"]] = {
-            o["name"]: {p["name"] for p in o.get("properties", [])} for o in c.get("schema", [])
-        }
-    objects = {o["apiName"]: o for o in onto.get("objectTypes", [])}
-    bridges = {
-        (t["contract"], t["object"])
-        for lk in onto.get("linkTypes", []) if (t := lk.get("through"))
-    }
-    failed_before = len(res.failures)
-    declared = {}
-    for ds in model.get("datasets", []):
-        name = ds["name"]
-        declared[name] = {f["name"] for f in ds.get("fields", [])}
-        alias, _, obj = ds["source"].partition(".")
-        foundry = objects.get(name)
-        if foundry is None and (alias, obj) not in bridges:
-            res.fail(name, "dataset has no Foundry objectType and is not a link join table")
-        cols = None
-        if alias in unvalidated:
-            pass
-        elif alias not in by_alias:
-            res.fail(name, f"source {ds['source']!r} names unknown contract alias {alias!r}")
-        elif obj not in by_alias[alias]:
-            res.fail(name, f"source object {obj!r} is not in contract {alias!r}")
-        else:
-            cols = by_alias[alias][obj]
-        props = {p["apiName"]: p for p in foundry.get("properties", [])} if foundry else {}
-        for f in ds.get("fields", []):
-            ref, col = f"{name}.{f['name']}", f["expression"].get("sql")
-            if cols is not None and col not in cols:
-                res.fail(ref, f"reads column {col!r}, not in {ds['source']}")
-            if foundry is not None:
-                binding = (props.get(f["name"]) or {}).get("binding")
-                if not binding:
-                    res.fail(ref, "no Foundry property with a binding of this name")
-                elif binding["property"] != col:
-                    res.fail(ref, f"reads {col!r} but the Foundry binding says "
-                                  f"{binding['property']!r}")
-        for k in ds.get("primary_key", []):
-            if k not in declared[name]:
-                res.fail(name, f"primary_key names undeclared field {k!r}")
-    for rel in model.get("relationships", []):
-        for side, cols in (("from", "from_columns"), ("to", "to_columns")):
-            ds = rel[side]
-            if ds not in declared:
-                res.fail(rel["name"], f"{side} names unknown dataset {ds!r}")
-                continue
-            for c in rel.get(cols, []):
-                if c not in declared[ds]:
-                    res.fail(rel["name"], f"{cols} names undeclared field {c!r} of {ds}")
-    for m in model.get("metrics", []):
-        for ds, fld in _METRIC_REF_RE.findall(m["expression"].get("sql", "")):
-            if ds not in declared or fld not in declared[ds]:
-                res.fail(m["name"], f"expression names undeclared {ds}.{fld}")
-    if len(res.failures) == failed_before:
-        res.ok(f"{len(declared)} Ossie datasets, {len(model.get('relationships', []))} "
-               f"relationships, {len(model.get('metrics', []))} metrics consistent")
-
 GENERATED_MARK = "GENERATED by modelgen"
 _VERSION_RE = re.compile(r"(GENERATED by modelgen )\S+")
 
@@ -829,9 +552,9 @@ def main():
     """Run the validator from the command line.
 
     Reads sys.argv (see the module docstring for the options), connects to the
-    engines that are available, validates each contract, then the ontology and
-    Ossie model, and prints a summary. With --generated it only checks generated
-    dbt files for drift.
+    engines that are available, validates each contract, then the ontology
+    (ontology_check, which needs no engine), and prints a summary. With
+    --generated it only checks generated dbt files for drift.
 
     Returns:
         Process exit code: 0 if every obligation holds, otherwise 1.
@@ -839,8 +562,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--contract", action="append", default=None,
-                    help="ODCS contract to validate (repeatable; default: both)")
-    ap.add_argument("--ontology", default=os.path.join(HERE, "wraith-bus-ingestor.ontology.yaml"))
+                    help="ODCS contract to validate (repeatable; default: all three). "
+                         "The ontology check then judges bindings into these only")
+    ap.add_argument("--ontology", default=os.path.join(HERE, "ontology.ossie.yaml"))
+    ap.add_argument("--mapping", default=os.path.join(HERE, "mapping.ossie.yaml"),
+                    help="its iri references must resolve to the --ontology and --ossie files")
+    ap.add_argument("--sidecar", default=os.path.join(HERE, "ontology.sidecar.yaml"))
     ap.add_argument("--marts", default=None,
                     help="path to the DuckDB marts file (gate mode: nothing checked is a failure)")
     ap.add_argument("--gtfs", default=DEFAULT_GTFS, help="path to the served GTFS DuckDB file")
@@ -861,9 +588,8 @@ def main():
               else f"{len(problems)} generated file(s) drifted")
         return 1 if problems else 0
 
-    paths = args.contract or [os.path.join(HERE, f) for f in
-                              ("bus-positions.odcs.yaml", "bus-marts.odcs.yaml",
-                               "gtfs-timetable.odcs.yaml")]
+    paths = args.contract or [os.path.join(HERE, f)
+                              for f in ontology_check.CONTRACT_FILES.values()]
 
     gate = args.marts is not None
     engines, res = {}, Result()
@@ -884,9 +610,11 @@ def main():
         print(f"\033[31mquestdb unavailable:\033[0m {str(exc).splitlines()[0][:120]}")
         engines.pop("custom", None)
 
-    contracts = {}
     for path in paths:
-        server = (yaml.safe_load(open(path)).get("servers") or [{}])[0]
+        contract = ontology_shapes.load(path, ontology_shapes.CONTRACT, res)
+        if contract is None:
+            continue
+        server = (contract.get("servers") or [{}])[0]
         server_type = server.get("type")
         if server.get("server") == "gtfs-served" and "gtfs-served" not in engines:
             print(f"\n\033[33mskipping {os.path.basename(path)}: GTFS database unavailable\033[0m")
@@ -898,16 +626,20 @@ def main():
         if server_type == "custom" and "custom" not in engines:
             print(f"\n\033[33mskipping {os.path.basename(path)}: QuestDB unreachable\033[0m")
             continue
-        contracts[os.path.basename(path)] = validate_contract(path, engines, res)
+        validate_contract(path, engines, res)
 
-    if not args.no_ontology and os.path.exists(args.ontology) and contracts:
-        onto = validate_ontology(args.ontology, contracts, res)
-        if os.path.exists(args.ossie):
-            validate_ossie_model(args.ossie, onto, contracts, res)
+    contract_passes = res.passes  # the gate is judged on these, not on ontology passes
+    if not args.no_ontology:
+        # Reads contract YAML only, so it runs even when no database is available.
+        selected = [os.path.basename(p) for p in args.contract] if args.contract else None
+        bound = ontology_check.load_contracts(HERE, selected, res)
+        if bound is not None:
+            ontology_check.check(
+                args.ontology, args.mapping, args.ossie, args.sidecar, bound, res)
 
     if gate and "duckdb" not in engines:
         res.fail("gate", "the marts file requested with --marts is unavailable: nothing checked")
-    elif gate and res.passes == 0 and not res.failures:
+    elif gate and contract_passes == 0 and not res.failures:
         res.fail("gate", "no obligation was checked (every contract skipped): nothing checked")
 
     print(f"\n\033[1m{res.passes} passed, {len(res.failures)} failed, "

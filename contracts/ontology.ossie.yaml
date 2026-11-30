@@ -1,0 +1,647 @@
+# Wraith Bus Ingestor -- Apache Ossie ontology: what the things are.
+#
+# Pinned to the Apache Ossie spec at
+#   apache/ossie            e53fda3c61ebe1bfb169e2c341529426fb348ee7
+# and to the converter at
+#   apache/ossie-converters c6ecd781c3ec43326432b00a938e5bfe24584877
+#
+# mapping.ossie.yaml binds every concept here to the datasets of metrics.ossie.yaml, and
+# contracts/ontology_check.py proves the chain down to the ODCS contract columns.
+# Nullability is not declared here: it is read from the contracts.
+# ontology.sidecar.yaml holds what Ossie cannot: function pointers and enum lists.
+---
+version: 0.3.0.dev0
+name: wraith_bus_ingestor_ontology
+description: >-
+  The operational world of a bus network: vehicles working journeys along lines
+  that call at stops in localities, and the fitted models used to say whether a
+  vehicle is running to time.
+ai_context:
+  instructions: >-
+    Operators mint their own vehicle references and journey codes, so the same code
+    is reused by unrelated operators. Identify a Vehicle by its operator and busId
+    together, never by busId alone. A journey reference is not unique even with the
+    operator: the same pair often matches workings on several lines, so match the line
+    too and check the origin and aimed departure.
+    This ontology is read-only, so it has no action types, intentionally: nothing a
+    user does through the map writes back to any object. The only writer in the
+    system is the ingestor appending to bus_positions, which is a pipeline, not a
+    user action, and is governed by contracts/bus-positions.odcs.yaml rather than
+    modelled here. If write-back is ever added -- a user correcting a wrong stop
+    sequence, say -- it belongs here as a proper action type with its own
+    validation.
+ontology:
+- concept: OperatorRef
+  type: ValueType
+  extends: [String]
+  description: National Operator Code.
+- concept: BusId
+  type: ValueType
+  extends: [String]
+  description: Operator-minted vehicle reference. Not globally unique.
+- concept: ServiceNumber
+  type: ValueType
+  extends: [String]
+  description: >-
+    A published service number. DELIBERATELY NOT a route identifier: the same
+    number is used by unrelated operators in different towns, so it identifies
+    what is painted on the front of the bus, nothing more. Examples: '192', 'X66', '88'.
+- concept: AtcoCode
+  type: ValueType
+  extends: [String]
+  description: >-
+    NaPTAN national stop identifier. The join key between the live feed, NaPTAN
+    and every stop-shaped mart. Deliberately loose: the live feed's origin and
+    destination refs are not guaranteed to be ATCO codes (one operator sends its
+    internal line code, e.g. 'k28'), and a miss is "unknown", never an error.
+    Examples: '1800STIN0P1', '0600MA6154', 'k28'.
+  requires: ["REGEXP_LIKE(AtcoCode, '^[A-Za-z0-9]+$')"]
+- concept: Direction
+  type: ValueType
+  extends: [String]
+  description: >-
+    Direction of travel, straight from the feed's DirectionRef. The
+    direction-inference heuristic that used to fill this in for untagged
+    historical journeys was retired 2026-09-23 (measured 53.9% disagreement
+    with the feed where both existed -- see docs/ROADMAP.md 1.2.0); an
+    untagged journey is now excluded from a direction-grained mart rather
+    than given a guessed value.
+  requires: ["Direction IN ('inbound', 'outbound', 'clockwise', 'anticlockwise')"]
+- concept: EpochMillis
+  type: ValueType
+  extends: [Integer]
+  description: >-
+    Unix epoch milliseconds, as the SIRI feed publishes times and as QuestDB stores
+    them. Unit: milliseconds.
+- concept: DelaySeconds
+  type: ValueType
+  extends: [Integer]
+  description: 'Signed lateness. Positive is late, negative is early. Unit: seconds.'
+- concept: DelaySource
+  type: ValueType
+  extends: [String]
+  description: How a delay was measured.
+  requires: ["DelaySource IN ('progress_distance', 'progress_stops')"]
+- concept: RagStatus
+  type: ValueType
+  extends: [String]
+  description: >-
+    Punctuality classification on the UK PTI convention: on time from one
+    minute early to five minutes late. 'unknown' is a first-class value and is
+    used wherever the data does not support an honest answer -- it is not an
+    error state.
+  requires: ["RagStatus IN ('early', 'on_time', 'late', 'unknown')"]
+- concept: LocalityNorm
+  type: ValueType
+  extends: [String]
+  description: >-
+    Locality name upper-cased, punctuation stripped, whitespace collapsed. Search
+    terms are normalised identically. Example: 'WILMSLOW'.
+- concept: DayType
+  type: ValueType
+  extends: [String]
+  description: >-
+    Service day class from the local (Europe/London) date. Bank holidays are not
+    detected and classify as weekday.
+  requires: ["DayType IN ('weekday', 'sat', 'sun')"]
+- concept: HourBand
+  type: ValueType
+  extends: [String]
+  description: >-
+    Local-time band. night 22:00-05:59, am_peak 06:00-09:59, inter 10:00-15:59,
+    pm_peak 16:00-18:59, evening 19:00-21:59.
+  requires: ["HourBand IN ('night', 'am_peak', 'inter', 'pm_peak', 'evening')"]
+# The pooled fallback rows of eta_models use '*' for "all". Journey and Vehicle
+# never do, so these are separate types and the strict enums above stay strict.
+- concept: DirectionOrAll
+  type: ValueType
+  extends: [String]
+  description: Direction as above, or '*' for a model fitted across every direction.
+  requires: ["DirectionOrAll IN ('inbound', 'outbound', 'clockwise', 'anticlockwise', '*')"]
+- concept: DayTypeOrAll
+  type: ValueType
+  extends: [String]
+  description: Day type as above, or '*' for a model fitted across every day type.
+  requires: ["DayTypeOrAll IN ('weekday', 'sat', 'sun', '*')"]
+- concept: HourBandOrAll
+  type: ValueType
+  extends: [String]
+  description: Hour band as above, or '*' for a model fitted across every hour band.
+  requires: ["HourBandOrAll IN ('night', 'am_peak', 'inter', 'pm_peak', 'evening', '*')"]
+- concept: DelaySecondsStat
+  type: ValueType
+  extends: [Float]
+  description: >-
+    A statistic over delays (median, percentile). Fractional, because the median
+    of an even count can fall between two whole seconds, so it is not
+    DelaySeconds. Unit: seconds.
+- concept: StopCount
+  type: ValueType
+  extends: [Integer]
+  description: A number of stops.
+- concept: Operator
+  type: EntityType
+  description: A bus company, identified by its National Operator Code.
+  identify_by: [operatorRef]
+  relationships:
+  - name: operatorRef
+    description: The operator's National Operator Code.
+    roles:
+    - concept: OperatorRef
+    multiplicity: OneToOne
+    verbalizes: ['{Operator} is identified by {OperatorRef}']
+- concept: Vehicle
+  type: EntityType
+  description: >-
+    A physical bus currently reporting its position. Identified by
+    (vehicleOperatedBy, busId), NOT busId: operators mint their own vehicle
+    references, so one busId can be several unrelated buses (bus '154' is a
+    Hampshire, a Cornwall and a Luton vehicle at the same instant). A row with
+    no operator (data before 2026-09-12) forms no Vehicle object.
+    A derived view, not row grain (a bus_positions row is one ping, many per
+    vehicle). The live tail only -- newest row per vehicle inside a five-minute
+    ingest window, further filtered to those whose recorded_at is under
+    10 minutes old. Vehicles failing that filter are not Vehicle objects;
+    they are replayed dead records.
+  identify_by: [vehicleOperatedBy, busId]
+  relationships:
+  - name: vehicleOperatedBy
+    description: The operator running this vehicle.
+    roles:
+    - concept: Operator
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} is operated by {Operator}']
+  - name: busId
+    description: >-
+      Not globally unique; short numeric references are reused across operators.
+      Identifies a vehicle only together with its operator.
+    roles:
+    - concept: BusId
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} has vehicle reference {BusId}']
+  - name: latitude
+    description: WGS84 latitude of the last reported position.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} is at latitude {Float}']
+  - name: longitude
+    description: WGS84 longitude of the last reported position.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} is at longitude {Float}']
+  - name: bearing
+    description: 0.0 is ambiguous between due north and unknown.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} is heading on bearing {Float}']
+  - name: recordedAt
+    description: When the position was measured.
+    roles:
+    - concept: EpochMillis
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} position was measured at {EpochMillis}']
+  - name: lineId
+    description: The service number the vehicle is working.
+    roles:
+    - concept: ServiceNumber
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} is working line {ServiceNumber}']
+  - name: journeyRef
+    description: >-
+      The operator's own code for the journey the vehicle is logged on to. Repeats
+      across operators.
+    roles:
+    - concept: String
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} carries journey reference {String}']
+  # No multiplicity and no mapping: no column identifies the one Journey a vehicle is on.
+  - name: vehicleWorking
+    description: >-
+      Known-weak link. The feed leaves a vehicle logged on to a completed
+      journey while it starts the next one, so this can point at a working the
+      bus finished an hour ago. Consumers sanity-check the aimed times before
+      trusting it. journeyRef is not unique even with the operator: the same pair
+      often matches workings on several lines. The join matches operator and line;
+      check the origin and aimed departure to pick the working.
+    roles:
+    - concept: Journey
+    derived_by:
+    - >-
+      Vehicle.journeyRef == Journey.journeyRef AND
+      Vehicle.vehicleOperatedBy.operatorRef == Journey.operatorRef AND
+      Vehicle.lineId == Journey.journeyOnLine.lineId
+    verbalizes:
+    - '{Vehicle} is currently working {Journey}'
+    - '{Journey} is worked by {Vehicle}'
+  # Computed per request by the sidecar's functions: stored nowhere, so never mapped.
+  - name: delaySeconds
+    description: Null whenever no honest reading is possible, which is roughly a third of the fleet.
+    roles:
+    - concept: DelaySeconds
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} is running late by {DelaySeconds}']
+  - name: delaySource
+    description: >-
+      Provenance, surfaced to the end user. Never the ETA regression --
+      that model is ~7 minutes biased late and is not permitted to colour
+      the map. Null when there is no measured delay: the vehicle has arrived,
+      or neither method can give an honest reading.
+    roles:
+    - concept: DelaySource
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} delay was measured by {DelaySource}']
+  - name: ragStatus
+    description: >-
+      The vehicle's punctuality classification. Never null; 'unknown' instead.
+    roles:
+    - concept: RagStatus
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} has punctuality status {RagStatus}']
+  - name: predictedArrival
+    description: >-
+      When the vehicle is predicted to arrive at its destination stop. Null when
+      no estimate can be made: no timetable time, no usable model and no earlier
+      prediction.
+    roles:
+    - concept: DateTime
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} is predicted to arrive at {DateTime}']
+  - name: remainingKm
+    description: >-
+      Straight-line distance to the destination stop, scaled by the 1.30 detour
+      factor to match how the model was fitted. Null when the vehicle position
+      or the destination stop's location is unknown.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} has {Float} kilometres remaining']
+- concept: Journey
+  type: EntityType
+  description: >-
+    One working of a line by an operator, from an origin stop at an aimed
+    departure time to a destination stop at an aimed arrival time. journeyRef
+    is an operator's own code ('0910', '22'): it repeats across operators and is
+    not unique even with the operator, so match the line too and check the origin
+    and aimed departure.
+  identify_by: [operatorRef, journeyRef, journeyStartsAt, originAimedDeparture]
+  relationships:
+  - name: operatorRef
+    description: The National Operator Code of the operator working the journey.
+    roles:
+    - concept: OperatorRef
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} is worked for operator {OperatorRef}']
+  - name: journeyRef
+    description: The operator's own code for the journey. Repeats across operators.
+    roles:
+    - concept: String
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} has journey reference {String}']
+  - name: journeyStartsAt
+    description: The feed's reference for the stop the journey starts at.
+    roles:
+    - concept: Stop
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} starts at {Stop}']
+  - name: originAimedDeparture
+    description: When the journey is timetabled to leave its origin.
+    roles:
+    - concept: EpochMillis
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} is due to depart at {EpochMillis}']
+  - name: direction
+    description: The direction of travel the feed reports for the journey.
+    roles:
+    - concept: Direction
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} travels {Direction}']
+  - name: destinationAimedArrival
+    description: When the journey is timetabled to reach its destination.
+    roles:
+    - concept: EpochMillis
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} is due to arrive at {EpochMillis}']
+  - name: journeyOnLine
+    description: The published service number the journey runs on.
+    roles:
+    - concept: Line
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} runs on {Line}']
+  - name: journeyEndsAt
+    description: The feed's reference for the stop the journey ends at.
+    roles:
+    - concept: Stop
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} ends at {Stop}']
+  # Derived, so never mapped. The 1.0 km is MIN_TERMINUS_SEPARATION_KM in backend/app.py.
+  - name: isCircular
+    description: >-
+      True when origin and destination are within 1 km. Load-bearing: a
+      circular journey cannot be rated by distance progress, because the
+      fraction completed is pinned at one half all the way round.
+    roles:
+    - concept: Boolean
+    multiplicity: ManyToOne
+    derived_by:
+    - >-
+      isCircular == DISTANCE(
+      Journey.journeyStartsAt.latitude, Journey.journeyStartsAt.longitude,
+      Journey.journeyEndsAt.latitude, Journey.journeyEndsAt.longitude) < 1.0
+    verbalizes: ['{Journey} is circular: {Boolean}']
+- concept: Line
+  type: EntityType
+  description: >-
+    A published service number. See ServiceNumber -- this is not a unique
+    route. Known from the timetable, so London (no timetable) has no Line
+    objects.
+  identify_by: [lineId]
+  relationships:
+  - name: lineId
+    description: The published service number.
+    roles:
+    - concept: ServiceNumber
+    multiplicity: OneToOne
+    verbalizes: ['{Line} is identified by {ServiceNumber}']
+  # No multiplicity: many-to-many.
+  - name: lineServesLocality
+    description: >-
+      Published, not observed: a line serves a locality because the timetable
+      has it calling at a stop there (since ADR-0008; it used to be inferred from
+      pings). This is the link the place-search feature traverses. Empty for
+      London. Joined through the timetable's gtfs_line_localities (line,
+      locality_norm), which also carries n_stops (see stopsInLocality).
+    roles:
+    - concept: Locality
+    verbalizes:
+    - '{Line} serves {Locality}'
+    - '{Locality} is served by {Line}'
+  - name: stopsInLocality
+    description: >-
+      The n_stops carried by lineServesLocality: how many stops the line calls at
+      in the locality.
+    roles:
+    - concept: Locality
+    - concept: StopCount
+    multiplicity: ManyToOne
+    verbalizes: ['{Line} calls in {Locality} at {StopCount} stops']
+- concept: Stop
+  type: EntityType
+  description: >-
+    A NaPTAN bus stop. National, London included: this is what places a bus's
+    origin and destination. Latitude and longitude are text in NaPTAN; the API
+    casts them.
+  identify_by: [atcoCode]
+  relationships:
+  - name: atcoCode
+    description: The stop's NaPTAN identifier.
+    roles:
+    - concept: AtcoCode
+    multiplicity: OneToOne
+    verbalizes: ['{Stop} is identified by {AtcoCode}']
+  - name: stopName
+    description: The stop's common name.
+    roles:
+    - concept: String
+    multiplicity: ManyToOne
+    verbalizes: ['{Stop} is named {String}']
+  - name: localityName
+    description: The name of the locality the stop is in.
+    roles:
+    - concept: String
+    multiplicity: ManyToOne
+    verbalizes: ['{Stop} is in the locality named {String}']
+  - name: latitude
+    description: WGS84 latitude of the stop.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Stop} is at latitude {Float}']
+  - name: longitude
+    description: WGS84 longitude of the stop.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Stop} is at longitude {Float}']
+- concept: LineStop
+  type: EntityType
+  description: >-
+    A stop's place in one timetable pattern of a line, with its scheduled time
+    from the pattern's first stop. Modelled as an object rather than a plain
+    link because it carries properties of its own. Timetable-only: none exist
+    for London.
+  identify_by: [operatorRef, lineStopOnLine, direction, patternId, sequence]
+  relationships:
+  - name: operatorRef
+    description: The National Operator Code of the operator whose pattern this is.
+    roles:
+    - concept: OperatorRef
+    multiplicity: ManyToOne
+    verbalizes: ['{LineStop} belongs to a pattern of operator {OperatorRef}']
+  # The old lineCallsAt, reversed: declared on the many side.
+  - name: lineStopOnLine
+    description: >-
+      The ordered running order. Traversing it in sequence yields the route
+      geometry the map draws.
+    roles:
+    - concept: Line
+    multiplicity: ManyToOne
+    verbalizes:
+    - '{LineStop} is served by {Line}'
+    - '{Line} calls at {LineStop}'
+  - name: direction
+    description: The direction of travel of the pattern.
+    roles:
+    - concept: Direction
+    multiplicity: ManyToOne
+    verbalizes: ['{LineStop} is on a pattern travelling {Direction}']
+  - name: patternId
+    description: >-
+      Unique only within (operator, line, direction), and not stable across
+      timetable refreshes.
+    roles:
+    - concept: Integer
+    multiplicity: ManyToOne
+    verbalizes: ['{LineStop} belongs to pattern {Integer}']
+  - name: sequence
+    description: The position of the stop in the pattern's running order.
+    roles:
+    - concept: Integer
+    multiplicity: ManyToOne
+    verbalizes: ['{LineStop} is at position {Integer} in its pattern']
+  - name: lineStopIsStop
+    description: The NaPTAN stop that is called at.
+    roles:
+    - concept: Stop
+    multiplicity: ManyToOne
+    verbalizes: ['{LineStop} is {Stop}']
+  - name: scheduledSecondsFromOrigin
+    description: Scheduled, not observed. Anchored on the pattern's first stop.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{LineStop} is scheduled {Float} seconds after the first stop']
+- concept: Locality
+  type: EntityType
+  description: A settlement with at least one bus stop. The unit the user searches by.
+  identify_by: [localityNorm]
+  relationships:
+  - name: localityNorm
+    description: The normalised locality name.
+    roles:
+    - concept: LocalityNorm
+    multiplicity: OneToOne
+    verbalizes: ['{Locality} is identified by {LocalityNorm}']
+  - name: localityName
+    description: The display form of the name, as NaPTAN spells it.
+    roles:
+    - concept: String
+    multiplicity: ManyToOne
+    verbalizes: ['{Locality} is named {String}']
+  - name: latitude
+    description: WGS84 latitude of the centroid of the locality's stops.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Locality} is at latitude {Float}']
+  - name: longitude
+    description: WGS84 longitude of the centroid of the locality's stops.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Locality} is at longitude {Float}']
+  - name: stopCount
+    description: Stops in the locality.
+    roles:
+    - concept: Integer
+    multiplicity: ManyToOne
+    verbalizes: ['{Locality} has {Integer} stops']
+- concept: TravelTimeModel
+  type: EntityType
+  description: >-
+    A fitted linear regression of remaining seconds on remaining kilometres for
+    one temporal grain. The coefficients are the model; there is no artefact.
+  identify_by: [operatorRef, travelTimeModelForLine, direction, dayType, hourBand]
+  relationships:
+  - name: operatorRef
+    description: The operator the model was fitted for, or '*' for the pooled fit across operators.
+    roles:
+    - concept: OperatorRef
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} is fitted for operator {OperatorRef}']
+  # The old lineHasTravelTimeModel, reversed: declared on the many side.
+  - name: travelTimeModelForLine
+    description: >-
+      The line the model was fitted for. '*' marks a pooled fallback row and is
+      not a published service number.
+    roles:
+    - concept: Line
+    multiplicity: ManyToOne
+    verbalizes:
+    - '{TravelTimeModel} models {Line}'
+    - '{Line} is modelled by {TravelTimeModel}'
+  - name: direction
+    description: The direction grain of the fit.
+    roles:
+    - concept: DirectionOrAll
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} is fitted for direction {DirectionOrAll}']
+  - name: dayType
+    description: The day type grain of the fit.
+    roles:
+    - concept: DayTypeOrAll
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} is fitted for day type {DayTypeOrAll}']
+  - name: hourBand
+    description: The hour band grain of the fit.
+    roles:
+    - concept: HourBandOrAll
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} is fitted for hour band {HourBandOrAll}']
+  - name: slopeSecondsPerKm
+    description: Regression slope, in seconds per remaining kilometre.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} has slope {Float}']
+  - name: interceptSeconds
+    description: >-
+      Absorbs terminus dwell. The reason this model may not be used to compute
+      lateness.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} has intercept {Float}']
+  - name: rSquared
+    description: Coefficient of determination of the fit.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} has R squared {Float}']
+  - name: observations
+    description: Pings behind the fit.
+    roles:
+    - concept: Integer
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} is fitted on {Integer} observations']
+  - name: meanSpeedKmh
+    description: Mean speed the slope implies, in km/h.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} implies a mean speed of {Float} km/h']
+- concept: PunctualityProfile
+  type: EntityType
+  description: >-
+    Observed lateness at journey end for a line and temporal grain. Proposed
+    rather than active: it needs aimed times, which have only been captured
+    since 2026-09-12, so it is legitimately empty on a fresh install.
+  identify_by: [punctualityProfileForLine, direction, dayType, hourBand]
+  relationships:
+  # The old lineHasPunctualityProfile, reversed: declared on the many side.
+  - name: punctualityProfileForLine
+    description: The line whose lateness the profile summarises.
+    roles:
+    - concept: Line
+    multiplicity: ManyToOne
+    verbalizes:
+    - '{PunctualityProfile} profiles {Line}'
+    - '{Line} has punctuality {PunctualityProfile}'
+  - name: direction
+    description: The direction of travel profiled.
+    roles:
+    - concept: Direction
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} covers direction {Direction}']
+  - name: dayType
+    description: The day type profiled.
+    roles:
+    - concept: DayType
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} covers day type {DayType}']
+  - name: hourBand
+    description: The hour band profiled.
+    roles:
+    - concept: HourBand
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} covers hour band {HourBand}']
+  - name: medianDelaySeconds
+    description: Median lateness at journey end.
+    roles:
+    - concept: DelaySecondsStat
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} has median delay {DelaySecondsStat}']
+  - name: p90DelaySeconds
+    description: 90th percentile lateness at journey end.
+    roles:
+    - concept: DelaySecondsStat
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} has 90th percentile delay {DelaySecondsStat}']
+  - name: journeyCount
+    description: Journeys behind the profile.
+    roles:
+    - concept: Integer
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} summarises {Integer} journeys']

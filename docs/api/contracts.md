@@ -102,6 +102,97 @@ Command-line entry point: `run` writes the schema, `check` reports drift.
 
   Process exit code: 1 when `check` finds a problem, otherwise 0.
 
+<a id="ontology_check"></a>
+
+## ontology\_check
+
+Prove the Ossie ontology is bound to the data contracts, link by link.
+
+The binding chain is: ontology concept, mapping, Ossie dataset field, contract column.
+`check` walks it over four files (ontology, mapping, semantic model, sidecar)
+and the parsed contracts. It reads YAML only: no database is needed, none is touched.
+
+Pinned to apache/ossie e53fda3c61ebe1bfb169e2c341529426fb348ee7 (ontology 0.3.0.dev0).
+Ossie's own validator checks neither completeness nor the expression text, so this
+module does both.
+
+<a id="ontology_check.load_contracts"></a>
+
+### load\_contracts
+
+```python
+def load_contracts(directory, names, res)
+```
+
+Load the contracts the dataset source aliases name.
+
+**Arguments**:
+
+- `directory` - Folder holding the contract files of CONTRACT_FILES.
+- `names` - File names of the selected contracts, or None for all of them. A file
+  that is not selected is not even opened.
+- `res` - Result that receives a selected file that is missing or malformed.
+  
+
+**Returns**:
+
+- `{alias` - parsed contract, or None when not selected}, or None if a selected
+  file could not be loaded.
+
+<a id="ontology_check.check"></a>
+
+### check
+
+```python
+def check(ontology, mapping, model, sidecar, contracts, res, repo=ROOT)
+```
+
+Check the ontology, its mapping and the semantic model against the contracts.
+
+**Arguments**:
+
+- `ontology` - Path to the Ossie ontology file.
+- `mapping` - Path to the Ossie mapping file.
+- `model` - Path to the Ossie semantic model (datasets, fields, metrics).
+- `sidecar` - Path to the local sidecar.
+- `contracts` - {dataset source alias: parsed contract}, as `load_contracts` gives.
+  An alias mapped to None is not selected: what binds into it is skipped.
+  An alias that is absent is a failure.
+- `res` - Result that receives every pass, warning, skip and failure.
+- `repo` - Repository root the sidecar's function pointers resolve against.
+
+<a id="ontology_shapes"></a>
+
+## ontology\_shapes
+
+The shapes of the files the ontology check reads, and the loader that holds them to it.
+
+The ontology, mapping and sidecar are closed (an unknown key fails), as the pinned Ossie
+schema is. The semantic model and the contracts are open: only what is walked is shaped.
+`load` turns every malformed file into a failure, so nothing downstream has to doubt the
+shape of what it reads.
+
+<a id="ontology_shapes.load"></a>
+
+### load
+
+```python
+def load(path, shape, res)
+```
+
+Read one YAML file and check its shape.
+
+**Arguments**:
+
+- `path` - The file to read.
+- `shape` - The spec it must satisfy: ONTOLOGY, MAPPING, MODEL, SIDECAR or CONTRACT.
+- `res` - Result that receives every problem as a failure.
+  
+
+**Returns**:
+
+  The parsed document, or None when it could not be read or has the wrong shape.
+
 <a id="policy"></a>
 
 ## policy
@@ -221,9 +312,15 @@ Check live data against its ODCS contracts, and the ontology against both.
 A data contract nobody executes is a document. This runs the obligations:
 every declared object and property must exist with a compatible type, every
 required property must be non-null, every declared key must be unique, and
-every quality rule must hold.
+every quality rule must hold. The ontology (the Ossie ontology, mapping, semantic
+model and local sidecar; see ontology_check) is checked against the contract
+files on every run, database or not. With --contract it judges bindings into those
+contracts only (matched by file name, read from beside this script); the others are
+skipped and not even opened. --ontology, --mapping, --ossie and --sidecar
+replace those four files; a missing one is a failure, and only --no-ontology
+turns the check off.
 
-    contracts/validate.py                      # both contracts + the ontology
+    contracts/validate.py                      # all contracts + the ontology
     contracts/validate.py --contract contracts/bus-marts.odcs.yaml
     contracts/validate.py --marts /tmp/candidate.duckdb   # gate a rebuild
     contracts/validate.py --gtfs /tmp/candidate_gtfs.duckdb   # gate a GTFS refresh
@@ -295,6 +392,21 @@ Record and print an unmet obligation.
 - `detail` - Why it was not met.
 - `severity` - "info" records a warning that never fails the run; any
   other value records a failure.
+
+<a id="validate.Result.warn"></a>
+
+#### warn
+
+```python
+def warn(what, detail)
+```
+
+Record and print a warning, which never fails the run.
+
+**Arguments**:
+
+- `what` - Description of the obligation.
+- `detail` - What deserves attention.
 
 <a id="validate.Result.skip"></a>
 
@@ -616,53 +728,6 @@ Check one contract's objects, properties and quality rules against live data.
 
   The parsed contract.
 
-<a id="validate.validate_ontology"></a>
-
-### validate\_ontology
-
-```python
-def validate_ontology(path, contracts, res)
-```
-
-Validate the ontology against the contracts.
-
-Every ontology binding must resolve to a real contract property, and any
-enum stated in both places must agree. This is what stops the semantic layer
-drifting away from the data underneath it.
-
-**Arguments**:
-
-- `path` - Path to the ontology file.
-- `contracts` - Parsed contracts validated this run, by file basename.
-- `res` - Result that receives every pass, failure and skip.
-  
-
-**Returns**:
-
-  The parsed ontology.
-
-<a id="validate.validate_ossie_model"></a>
-
-### validate\_ossie\_model
-
-```python
-def validate_ossie_model(path, onto, contracts, res)
-```
-
-Validate the Ossie model against the ontology and the contracts.
-
-The Ossie model (objects, links, metrics) must agree with the Foundry-style ontology,
-which stays the source of bindings, and through it with the contracts: every dataset
-source names a real contract object, every field reads a real column and the column the
-Foundry binding names, relationships and metrics use only declared datasets and fields.
-
-**Arguments**:
-
-- `path` - Path to the Ossie model file.
-- `onto` - The parsed Foundry-style ontology, from validate_ontology.
-- `contracts` - Parsed contracts validated this run, by file basename.
-- `res` - Result that receives every pass, failure and skip.
-
 <a id="validate.check_generated"></a>
 
 ### check\_generated
@@ -698,9 +763,9 @@ def main()
 Run the validator from the command line.
 
 Reads sys.argv (see the module docstring for the options), connects to the
-engines that are available, validates each contract, then the ontology and
-Ossie model, and prints a summary. With --generated it only checks generated
-dbt files for drift.
+engines that are available, validates each contract, then the ontology
+(ontology_check, which needs no engine), and prints a summary. With
+--generated it only checks generated dbt files for drift.
 
 **Returns**:
 

@@ -91,19 +91,21 @@ def test_composite_primary_key_becomes_one_concatenated_entity():
 
 
 def test_metric_bound_to_a_missing_column_fails_validation(tmp_path):
-    v = _load(ROOT / "contracts" / "validate.py", "validate")
-    contracts = {
-        p.name: yaml.safe_load(p.read_text()) for p in (ROOT / "contracts").glob("*.odcs.yaml")
-    }
-    onto = yaml.safe_load((ROOT / "contracts" / "wraith-bus-ingestor.ontology.yaml").read_text())
+    contracts_dir = ROOT / "contracts"
+    v = _load(contracts_dir / "validate.py", "validate")
+    res = v.Result()
+    contracts = v.ontology_check.load_contracts(contracts_dir, None, res)
     m = copy.deepcopy(_model())
     next(x for x in m["metrics"] if x["name"] == "locality_stop_count")["expression"]["sql"] = (
         "SUM(Locality.noSuchField)"
     )
-    path = tmp_path / "m.ossie.yaml"
-    path.write_text(yaml.safe_dump(m))
-    res = v.Result()
-    v.validate_ossie_model(path, onto, contracts, res)
+    # the mapping's iri references resolve beside it, so the four files move together
+    names = ("ontology.ossie", "mapping.ossie", "metrics.ossie", "ontology.sidecar")
+    files = [tmp_path / f"{n}.yaml" for n in names]
+    for path in files:
+        path.write_text((contracts_dir / path.name).read_text())
+    files[2].write_text(yaml.safe_dump(m))
+    v.ontology_check.check(*files, contracts, res)
     assert any("locality_stop_count" in f and "noSuchField" in f for f in res.failures)
 
 

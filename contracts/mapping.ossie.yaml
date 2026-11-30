@@ -1,0 +1,344 @@
+# Wraith Bus Ingestor -- Apache Ossie mapping: binds ontology.ossie.yaml to the datasets
+# of metrics.ossie.yaml, whose fields read the ODCS contract columns.
+#
+# Pinned to the Apache Ossie spec at
+#   apache/ossie            e53fda3c61ebe1bfb169e2c341529426fb348ee7
+# and to the converter at
+#   apache/ossie-converters c6ecd781c3ec43326432b00a938e5bfe24584877
+---
+version: 0.3.0.dev0
+name: wraith_bus_ingestor_mapping
+ontology_ref:
+  name: wraith_bus_ingestor_ontology
+  iri: ./ontology.ossie.yaml
+semantic_model_ref:
+  name: wraith_bus_ingestor
+  iri: ./metrics.ossie.yaml
+concept_mappings:
+- concept: Operator
+  object_mappings:
+  - referent_mappings:
+    - relationship: operatorRef
+      expression: Operator.operatorRef
+- concept: Vehicle
+  object_mappings:
+  - referent_mappings:
+    - relationship: vehicleOperatedBy
+      referent_mappings:
+      - relationship: operatorRef
+        expression: Vehicle.operatorRef
+    - relationship: busId
+      expression: Vehicle.busId
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: vehicleOperatedBy
+        referent_mappings:
+        - relationship: operatorRef
+          expression: Vehicle.operatorRef
+      - relationship: busId
+        expression: Vehicle.busId
+    children:
+    - relationship: vehicleOperatedBy
+      object_mapping:
+        referent_mappings:
+        - relationship: operatorRef
+          expression: Vehicle.operatorRef
+    - relationship: busId
+      object_mapping:
+        expression: Vehicle.busId
+    - relationship: latitude
+      object_mapping:
+        expression: Vehicle.latitude
+    - relationship: longitude
+      object_mapping:
+        expression: Vehicle.longitude
+    - relationship: bearing
+      object_mapping:
+        expression: Vehicle.bearing
+    - relationship: recordedAt
+      object_mapping:
+        expression: Vehicle.recordedAt
+    - relationship: lineId
+      object_mapping:
+        expression: Vehicle.lineId
+    - relationship: journeyRef
+      object_mapping:
+        expression: Vehicle.journeyRef
+- concept: Journey
+  object_mappings:
+  - referent_mappings:
+    - relationship: operatorRef
+      expression: Journey.operatorRef
+    - relationship: journeyRef
+      expression: Journey.journeyRef
+    - relationship: journeyStartsAt
+      expression: Journey.originRef
+    - relationship: originAimedDeparture
+      expression: Journey.originAimedDeparture
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: operatorRef
+        expression: Journey.operatorRef
+      - relationship: journeyRef
+        expression: Journey.journeyRef
+      - relationship: journeyStartsAt
+        expression: Journey.originRef
+      - relationship: originAimedDeparture
+        expression: Journey.originAimedDeparture
+    children:
+    - relationship: operatorRef
+      object_mapping:
+        expression: Journey.operatorRef
+    - relationship: journeyRef
+      object_mapping:
+        expression: Journey.journeyRef
+    - relationship: journeyStartsAt
+      object_mapping:
+        expression: Journey.originRef
+    - relationship: originAimedDeparture
+      object_mapping:
+        expression: Journey.originAimedDeparture
+    - relationship: direction
+      object_mapping:
+        expression: Journey.direction
+    - relationship: destinationAimedArrival
+      object_mapping:
+        expression: Journey.destinationAimedArrival
+    - relationship: journeyOnLine
+      object_mapping:
+        expression: Journey.lineId
+    - relationship: journeyEndsAt
+      object_mapping:
+        expression: Journey.destinationRef
+- concept: Line
+  object_mappings:
+  - referent_mappings:
+    - relationship: lineId
+      expression: Line.lineId
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: lineId
+        expression: Line.lineId
+    children:
+    - relationship: lineId
+      object_mapping:
+        expression: Line.lineId
+  # The tuples of the many-to-many come from the LineLocality join table.
+  - object_mapping:
+      referent_mappings:
+      - relationship: lineId
+        expression: LineLocality.lineId
+    children:
+    - relationship: lineServesLocality
+      object_mapping:
+        referent_mappings:
+        - relationship: localityNorm
+          expression: LineLocality.localityNorm
+      children:
+      - relationship: stopsInLocality
+        object_mapping:
+          expression: LineLocality.stopCount
+- concept: Stop
+  object_mappings:
+  - referent_mappings:
+    - relationship: atcoCode
+      expression: Stop.atcoCode
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: atcoCode
+        expression: Stop.atcoCode
+    children:
+    - relationship: atcoCode
+      object_mapping:
+        expression: Stop.atcoCode
+    - relationship: stopName
+      object_mapping:
+        expression: Stop.stopName
+    - relationship: localityName
+      object_mapping:
+        expression: Stop.localityName
+    - relationship: latitude
+      object_mapping:
+        expression: CAST(Stop.latitude AS DOUBLE)
+    - relationship: longitude
+      object_mapping:
+        expression: CAST(Stop.longitude AS DOUBLE)
+- concept: LineStop
+  object_mappings:
+  - referent_mappings:
+    - relationship: operatorRef
+      expression: LineStop.operatorRef
+    - relationship: lineStopOnLine
+      expression: LineStop.lineId
+    - relationship: direction
+      expression: LineStop.direction
+    - relationship: patternId
+      expression: LineStop.patternId
+    - relationship: sequence
+      expression: LineStop.sequence
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: operatorRef
+        expression: LineStop.operatorRef
+      - relationship: lineStopOnLine
+        expression: LineStop.lineId
+      - relationship: direction
+        expression: LineStop.direction
+      - relationship: patternId
+        expression: LineStop.patternId
+      - relationship: sequence
+        expression: LineStop.sequence
+    children:
+    - relationship: operatorRef
+      object_mapping:
+        expression: LineStop.operatorRef
+    - relationship: lineStopOnLine
+      object_mapping:
+        expression: LineStop.lineId
+    - relationship: direction
+      object_mapping:
+        expression: LineStop.direction
+    - relationship: patternId
+      object_mapping:
+        expression: LineStop.patternId
+    - relationship: sequence
+      object_mapping:
+        expression: LineStop.sequence
+    - relationship: lineStopIsStop
+      object_mapping:
+        expression: LineStop.atcoCode
+    - relationship: scheduledSecondsFromOrigin
+      object_mapping:
+        expression: LineStop.scheduledSecondsFromOrigin
+- concept: Locality
+  object_mappings:
+  - referent_mappings:
+    - relationship: localityNorm
+      expression: Locality.localityNorm
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: localityNorm
+        expression: Locality.localityNorm
+    children:
+    - relationship: localityNorm
+      object_mapping:
+        expression: Locality.localityNorm
+    - relationship: localityName
+      object_mapping:
+        expression: Locality.localityName
+    - relationship: latitude
+      object_mapping:
+        expression: Locality.latitude
+    - relationship: longitude
+      object_mapping:
+        expression: Locality.longitude
+    - relationship: stopCount
+      object_mapping:
+        expression: Locality.stopCount
+- concept: TravelTimeModel
+  object_mappings:
+  - referent_mappings:
+    - relationship: operatorRef
+      expression: TravelTimeModel.operatorRef
+    - relationship: travelTimeModelForLine
+      expression: TravelTimeModel.lineId
+    - relationship: direction
+      expression: TravelTimeModel.direction
+    - relationship: dayType
+      expression: TravelTimeModel.dayType
+    - relationship: hourBand
+      expression: TravelTimeModel.hourBand
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: operatorRef
+        expression: TravelTimeModel.operatorRef
+      - relationship: travelTimeModelForLine
+        expression: TravelTimeModel.lineId
+      - relationship: direction
+        expression: TravelTimeModel.direction
+      - relationship: dayType
+        expression: TravelTimeModel.dayType
+      - relationship: hourBand
+        expression: TravelTimeModel.hourBand
+    children:
+    - relationship: operatorRef
+      object_mapping:
+        expression: TravelTimeModel.operatorRef
+    - relationship: travelTimeModelForLine
+      object_mapping:
+        expression: TravelTimeModel.lineId
+    - relationship: direction
+      object_mapping:
+        expression: TravelTimeModel.direction
+    - relationship: dayType
+      object_mapping:
+        expression: TravelTimeModel.dayType
+    - relationship: hourBand
+      object_mapping:
+        expression: TravelTimeModel.hourBand
+    - relationship: slopeSecondsPerKm
+      object_mapping:
+        expression: TravelTimeModel.slopeSecondsPerKm
+    - relationship: interceptSeconds
+      object_mapping:
+        expression: TravelTimeModel.interceptSeconds
+    - relationship: rSquared
+      object_mapping:
+        expression: TravelTimeModel.rSquared
+    - relationship: observations
+      object_mapping:
+        expression: TravelTimeModel.observations
+    - relationship: meanSpeedKmh
+      object_mapping:
+        expression: TravelTimeModel.meanSpeedKmh
+- concept: PunctualityProfile
+  object_mappings:
+  - referent_mappings:
+    - relationship: punctualityProfileForLine
+      expression: PunctualityProfile.lineId
+    - relationship: direction
+      expression: PunctualityProfile.direction
+    - relationship: dayType
+      expression: PunctualityProfile.dayType
+    - relationship: hourBand
+      expression: PunctualityProfile.hourBand
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: punctualityProfileForLine
+        expression: PunctualityProfile.lineId
+      - relationship: direction
+        expression: PunctualityProfile.direction
+      - relationship: dayType
+        expression: PunctualityProfile.dayType
+      - relationship: hourBand
+        expression: PunctualityProfile.hourBand
+    children:
+    - relationship: punctualityProfileForLine
+      object_mapping:
+        expression: PunctualityProfile.lineId
+    - relationship: direction
+      object_mapping:
+        expression: PunctualityProfile.direction
+    - relationship: dayType
+      object_mapping:
+        expression: PunctualityProfile.dayType
+    - relationship: hourBand
+      object_mapping:
+        expression: PunctualityProfile.hourBand
+    - relationship: medianDelaySeconds
+      object_mapping:
+        expression: PunctualityProfile.medianDelaySeconds
+    - relationship: p90DelaySeconds
+      object_mapping:
+        expression: PunctualityProfile.p90DelaySeconds
+    - relationship: journeyCount
+      object_mapping:
+        expression: PunctualityProfile.journeyCount

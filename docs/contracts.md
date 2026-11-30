@@ -2,7 +2,7 @@
 
 `contracts/` holds six
 [Open Data Contract Standard v3.2.0](https://bitol-io.github.io/open-data-contract-standard/v3.2.0/)
-specs, plus a Foundry-style ontology layered over them:
+specs, plus an [ontology](#the-ontology) bound to them:
 
 | Contract | Layer |
 |---|---|
@@ -30,9 +30,9 @@ gated before `dbt/build.sh` moves it into place.
 
 - **Validation** (`contracts/validate.py`): every declared object and property
   exists with a compatible type, required properties are non-null, declared keys
-  are unique, every quality rule holds, and the ontology's bindings, link
-  `through` joins and primary keys agree with the contracts. `info`-severity and
-  `text` rules are reported, never failed.
+  are unique, every quality rule holds, and the
+  [ontology check](#what-the-check-proves) passes. `info`-severity and `text`
+  rules are reported, never failed.
 - **Policy gate** (`contracts/policy.py`, CI step "Contract change policy"):
   compares each changed contract with its `origin/main` version. Fails on a
   breaking change without a major version bump (column removal, `logicalType` or
@@ -150,43 +150,75 @@ nightly build does not validate this contract (a problem in a weekly-refreshed
 file must never block a marts publish); run
 `contracts/validate.py --gtfs <file>` to gate a refresh by hand.
 
-## `wraith-bus-ingestor.ontology.yaml` — the semantic layer
-
-Modelled the way Palantir Foundry structures an ontology — shared value
-types, object types with a primary key and title property, typed link
-types with explicit cardinality — because there's no open standard for
-this the way ODCS covers the contract layer itself. Every ontology property
-binds to a contract + schema object + property, so `validate.py` can prove
-the ontology hasn't drifted from the data it describes.
-
-**Value types** — semantic primitives declared once so a concept can't be
-typed two different ways in two different places: `AtcoCode` (NaPTAN stop
-ID, pattern-constrained), `ServiceNumber` (deliberately *not* a route
-identifier — the same number is reused across towns), `LocalityNorm`,
-`Direction`, `DayType`, `HourBand`, `RagStatus`, `DelaySeconds`,
-`EpochMillis`.
-
-**Object types** — the things in this domain: `Vehicle`, `Journey`,
-`Line`, `Operator`, `Stop`, `LineStop`, `Locality`, `TravelTimeModel`,
-`PunctualityProfile`. Each carries a primary key and binds every property
-back to a contract column.
-
-**Link types** — typed relationships with real cardinality, e.g.
-`vehicleOperatedBy` (many vehicles to one operator), `vehicleWorking` (a
-vehicle to the journey it's currently running), `journeyOnLine`,
-`journeyStartsAt`. This is what turns "a table with a `line` column" into
-"a Journey runs on exactly one Line" — a claim `validate.py` can check
-against the actual data, not just assert in prose.
-
-**Display metadata is kept on purpose.** The ontology serves an MCP for agent
-queries, and a UI may follow. `pluralDisplayName`, `icon`, `renderHints`,
-`displayName`, `reverseDisplayName` and `unit` are therefore deliberately kept
-even though no code in this repo reads them today.
-
-**Function pointers are validated.** Each `functions[].implementation`
-(`path::symbol`) must name a real file and a top-level def or class in it;
-`validate_ontology` fails otherwise. `rateVehicle` and `predictArrival`
-deliberately share `backend/app.py::predict`.
+## The ontology
 
 The contracts say what the **columns** are; the ontology says what the
-**things** are.
+**things** are. It is written in
+[Apache Ossie](https://github.com/apache/ossie), pinned to
+`e53fda3c61ebe1bfb169e2c341529426fb348ee7` (ontology `0.3.0.dev0`), and is
+read-only: it declares no actions. Why it is laid out this way:
+[ADR-0013](adr/0013-ontology-moves-to-apache-ossie-with-a-local-sidecar.md).
+
+| File | Holds |
+|---|---|
+| `ontology.ossie.yaml` | Concepts (entities and value types), relationships, derivations, descriptions |
+| `mapping.ossie.yaml` | Which dataset field populates each concept and relationship |
+| `metrics.ossie.yaml` | The Ossie semantic model: datasets and fields over contract columns, joins, metrics |
+| `ontology.sidecar.yaml` | What Ossie has no place for |
+
+A binding is a chain: concept, mapping, dataset field, contract column.
+
+**Entities** are `Vehicle`, `Journey`, `Line`, `Operator`, `Stop`, `LineStop`,
+`Locality`, `TravelTimeModel` and `PunctualityProfile`. Each names the
+relationships that identify it. **Value types** such as `AtcoCode`,
+`ServiceNumber` or `RagStatus` are declared once, with any allowed values or
+pattern. **Links** are relationships between entities: `ManyToOne`, `OneToOne`,
+or no multiplicity (`lineServesLocality` is many-to-many; `vehicleWorking` is
+derived and can match several journeys). Declared multiplicities are not
+counted against live data.
+
+The **sidecar** holds:
+
+- `functions`: where a computed value comes from (`path::symbol`) and which
+  relationships it computes. `rateVehicle` and `predictArrival` deliberately
+  share `backend/app.py::predict`.
+- `enums`: plain value lists for agent consumers, repeating the `IN`
+  constraints.
+- `row_grain`: concepts whose identifier must be the contract's primary key.
+- `display_unread`: display names, icons and render hints. Nothing reads them
+  yet; they are kept for agent queries and a possible UI.
+
+### What the check proves
+
+`contracts/ontology_check.py` runs as part of `contracts/validate.py`
+(`--no-ontology` turns it off). It reads YAML only, so it runs in full in CI
+with no database; a missing file fails it. With `--contract`, only bindings into
+the named contracts are judged: the rest are reported as skipped, and the other
+contract files are not opened. It fails when:
+
+- a file has a key the pinned schema does not allow, a duplicate name, or a
+  mapping reference that does not name the file it was given;
+- any step of the binding chain does not resolve, including the datasets,
+  fields, joins and metrics of the semantic model;
+- a dataset, or a field of one, is used by no mapping;
+- an entity has no identifier or objects, an entity or relationship has no
+  description, or a relationship is neither mapped, derived nor computed;
+- a value type is not built on a base type, or has a constraint other than
+  `IN (...)` or `REGEXP_LIKE(...)`, or `requires` appears anywhere else;
+- a concept extends an unknown one;
+- a value type does not fit its column's type (an explicit `CAST` in the mapping
+  excuses it), a contract example misses a pattern, or an `IN` list differs from
+  the contract's enum;
+- a one-to-many link is declared from the one side, or one mapping reads more
+  than one dataset;
+- a derivation names no dotted concept path, or one that does not resolve (the
+  rest of the expression is not parsed);
+- a contract file is not shaped as the check reads it;
+- a `row_grain` identifier differs from the contract's primary key;
+- the sidecar names something that does not exist, a function pointer has no
+  such file or top-level def or class, or an enum list differs from its
+  constraint.
+
+Nullability is not declared in the ontology: the check reads it from the
+contracts and warns where an identifier reads an optional column, because a row
+with a null there forms no object.

@@ -31,9 +31,9 @@ jobs:
           PYTHONPATH: .
           # The live stream tests (ops/test_schema_gate.py, ingestor/test_*_live.py) reach
           # Redpanda through its loopback host ports: this job container runs on the host
-          # network, not ghost-net (#89). The ingestor's live tests skip until the
-          # ghost-runner image carries the `stream` extra (rebuild ci-images after a
-          # pyproject change to it); the gate test needs only requests.
+          # network, not ghost-net (#89). The ingestor's live tests need the `stream` extra,
+          # which the ghost-runner image carries (rebuild ci-images after a pyproject
+          # change to it) and skip without it; the gate test needs only requests.
           SCHEMA_REGISTRY_URL: http://127.0.0.1:18081
           KAFKA_BOOTSTRAP: 127.0.0.1:19092
       - name: Python API reference in sync
@@ -56,10 +56,12 @@ jobs:
         # No live QuestDB or built marts file exists on this runner, so most
         # checks here degrade to a graceful skip -- see validate.py's own
         # handling of an unreachable engine. What this step actually catches
-        # is a syntax/structure error in the ODCS contracts or the ontology
+        # is a syntax/structure error in the ODCS contracts
         # YAML itself (yaml.safe_load runs eagerly, before any skip decision).
         # The gate that checks real data is dbt/build.sh, which runs this
         # same script against the live marts before every publish.
+        # The exception is the ontology stage (ontology_check.py, run by this step):
+        # it reads contract YAML only, so it runs in full here.
         run: python3 contracts/validate.py
       - name: Avro schema in sync (contract -> avsc)
         # contracts/bus-positions.avsc is generated from the bus-positions
