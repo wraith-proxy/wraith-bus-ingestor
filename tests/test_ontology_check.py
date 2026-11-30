@@ -701,8 +701,12 @@ def test_real_ontology_binds_cleanly_to_real_contracts_and_is_pinned(capsys):
     res = validate.Result()
     ontology_check.check(*files, SIDECAR, contracts, res)
     assert res.failures == []
-    # `operator` is optional in the positions contract and part of both identifiers
+    # these columns are optional in the positions contract and part of an identifier
     assert sorted(w.split(":")[0] for w in res.warnings) == [
+        "Journey.journeyRef",
+        "Journey.operatorRef",
+        "Journey.originAimedDeparture",
+        "Journey.originRef",
         "Operator.operatorRef",
         "Vehicle.vehicleOperatedBy.operatorRef",
     ]
@@ -711,6 +715,25 @@ def test_real_ontology_binds_cleanly_to_real_contracts_and_is_pinned(capsys):
         head = "\n".join(path.read_text().splitlines()[:10])
         assert "e53fda3c61ebe1bfb169e2c341529426fb348ee7" in head
         assert "c6ecd781c3ec43326432b00a938e5bfe24584877" in head
+
+
+def test_real_ontology_holds_the_positions_batch():
+    ontology = yaml.safe_load((CONTRACTS_DIR / "ontology.ossie.yaml").read_text())
+    relationships = {
+        c["concept"]: {r["name"] for r in c.get("relationships", [])} for c in ontology["ontology"]
+    }
+    assert {"AtcoCode", "Direction", "Operator", "Vehicle", "Journey"} <= relationships.keys()
+    assert relationships["Operator"] == {"operatorRef"}
+    assert relationships["Vehicle"] == {
+        "vehicleOperatedBy", "vehicleWorking", "busId", "latitude", "longitude", "bearing",
+        "recordedAt", "lineId", "journeyRef", "delaySeconds", "delaySource", "ragStatus",
+        "predictedArrival", "remainingKm",
+    }
+    # no lineId or destinationRef: the links to Line and Stop replace them (#80)
+    assert relationships["Journey"] == {
+        "operatorRef", "journeyRef", "originRef", "originAimedDeparture", "direction",
+        "destinationAimedArrival", "isCircular",
+    }
 
 
 def test_unknown_concept_type_fails(tmp_path):

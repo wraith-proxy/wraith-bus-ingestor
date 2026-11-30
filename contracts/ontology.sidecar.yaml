@@ -32,6 +32,7 @@ functions:
 # Plain lists for agent consumers. Each repeats a value type's IN constraint, and the
 # check fails when the two differ.
 enums:
+  Direction: [inbound, outbound, clockwise, anticlockwise]
   DelaySource: [progress_distance, progress_stops]
   RagStatus: [early, on_time, late, unknown]
 
@@ -53,12 +54,20 @@ display_unread:
     displayName: Working line
   Vehicle.journeyRef:
     displayName: Journey reference
+  Vehicle.vehicleWorking:
+    displayName: currently working
   Vehicle.delaySeconds:
     displayName: Delay
   Vehicle.delaySource:
     displayName: How the delay was measured
   Vehicle.ragStatus:
     displayName: Status
+  Journey:
+    displayName: Journey
+    pluralDisplayName: Journeys
+    icon: route
+    status: active
+    titleProperty: journeyRef
   Operator:
     displayName: Operator
     pluralDisplayName: Operators

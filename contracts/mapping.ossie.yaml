@@ -65,3 +65,44 @@ concept_mappings:
     - relationship: journeyRef
       object_mapping:
         expression: Vehicle.journeyRef
+- concept: Journey
+  object_mappings:
+  - referent_mappings:
+    - relationship: operatorRef
+      expression: Journey.operatorRef
+    - relationship: journeyRef
+      expression: Journey.journeyRef
+    - relationship: originRef
+      expression: Journey.originRef
+    - relationship: originAimedDeparture
+      expression: Journey.originAimedDeparture
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: operatorRef
+        expression: Journey.operatorRef
+      - relationship: journeyRef
+        expression: Journey.journeyRef
+      - relationship: originRef
+        expression: Journey.originRef
+      - relationship: originAimedDeparture
+        expression: Journey.originAimedDeparture
+    children:
+    - relationship: operatorRef
+      object_mapping:
+        expression: Journey.operatorRef
+    - relationship: journeyRef
+      object_mapping:
+        expression: Journey.journeyRef
+    - relationship: originRef
+      object_mapping:
+        expression: Journey.originRef
+    - relationship: originAimedDeparture
+      object_mapping:
+        expression: Journey.originAimedDeparture
+    - relationship: direction
+      object_mapping:
+        expression: Journey.direction
+    - relationship: destinationAimedArrival
+      object_mapping:
+        expression: Journey.destinationAimedArrival

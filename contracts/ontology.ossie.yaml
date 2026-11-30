@@ -38,6 +38,27 @@ ontology:
     A published service number. DELIBERATELY NOT a route identifier: the same
     number is used by unrelated operators in different towns, so it identifies
     what is painted on the front of the bus, nothing more. Examples: '192', 'X66', '88'.
+- concept: AtcoCode
+  type: ValueType
+  extends: [String]
+  description: >-
+    NaPTAN national stop identifier. The join key between the live feed, NaPTAN
+    and every stop-shaped mart. Deliberately loose: the live feed's origin and
+    destination refs are not guaranteed to be ATCO codes (one operator sends its
+    internal line code, e.g. 'k28'), and a miss is "unknown", never an error.
+    Examples: '1800STIN0P1', '0600MA6154', 'k28'.
+  requires: ["REGEXP_LIKE(AtcoCode, '^[A-Za-z0-9]+$')"]
+- concept: Direction
+  type: ValueType
+  extends: [String]
+  description: >-
+    Direction of travel, straight from the feed's DirectionRef. The
+    direction-inference heuristic that used to fill this in for untagged
+    historical journeys was retired 2026-09-23 (measured 53.9% disagreement
+    with the feed where both existed -- see docs/ROADMAP.md 1.2.0); an
+    untagged journey is now excluded from a direction-grained mart rather
+    than given a guessed value.
+  requires: ["Direction IN ('inbound', 'outbound', 'clockwise', 'anticlockwise')"]
 - concept: EpochMillis
   type: ValueType
   extends: [Integer]
@@ -140,6 +161,23 @@ ontology:
     - concept: String
     multiplicity: ManyToOne
     verbalizes: ['{Vehicle} carries journey reference {String}']
+  # No multiplicity and no mapping: no column identifies the one Journey a vehicle is on.
+  - name: vehicleWorking
+    description: >-
+      Known-weak link. The feed leaves a vehicle logged on to a completed
+      journey while it starts the next one, so this can point at a working the
+      bus finished an hour ago. Consumers sanity-check the aimed times before
+      trusting it. journeyRef repeats across operators and is unique only with
+      the operator, so the join must also match operatorRef on both sides.
+    roles:
+    - concept: Journey
+    derived_by:
+    - >-
+      Vehicle.journeyRef == Journey.journeyRef AND
+      Vehicle.vehicleOperatedBy.operatorRef == Journey.operatorRef
+    verbalizes:
+    - '{Vehicle} is currently working {Journey}'
+    - '{Journey} is worked by {Vehicle}'
   # Computed per request by the sidecar's functions: stored nowhere, so never mapped.
   - name: delaySeconds
     description: Null whenever no honest reading is possible, which is roughly a third of the fleet.
@@ -182,3 +220,63 @@ ontology:
     - concept: Float
     multiplicity: ManyToOne
     verbalizes: ['{Vehicle} has {Float} kilometres remaining']
+- concept: Journey
+  type: EntityType
+  description: >-
+    One working of a line by an operator, from an origin stop at an aimed
+    departure time to a destination stop at an aimed arrival time. journeyRef
+    is an operator's own code ('0910', '22'), so it repeats across operators and
+    identifies a journey only together with operatorRef.
+  identify_by: [operatorRef, journeyRef, originRef, originAimedDeparture]
+  relationships:
+  - name: operatorRef
+    description: The National Operator Code of the operator working the journey.
+    roles:
+    - concept: OperatorRef
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} is worked for operator {OperatorRef}']
+  - name: journeyRef
+    description: The operator's own code for the journey. Repeats across operators.
+    roles:
+    - concept: String
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} has journey reference {String}']
+  - name: originRef
+    description: The feed's reference for the stop the journey starts at.
+    roles:
+    - concept: AtcoCode
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} has origin stop reference {AtcoCode}']
+  - name: originAimedDeparture
+    description: When the journey is timetabled to leave its origin.
+    roles:
+    - concept: EpochMillis
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} is due to depart at {EpochMillis}']
+  - name: direction
+    description: The direction of travel the feed reports for the journey.
+    roles:
+    - concept: Direction
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} travels {Direction}']
+  - name: destinationAimedArrival
+    description: When the journey is timetabled to reach its destination.
+    roles:
+    - concept: EpochMillis
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} is due to arrive at {EpochMillis}']
+  # Derived, so never mapped. Only Journey.originRef is a path yet: the destination end, and
+  # both stops, arrive with journeyStartsAt and journeyEndsAt (#80).
+  - name: isCircular
+    description: >-
+      True when origin and destination are within 1 km. Load-bearing: a
+      circular journey cannot be rated by distance progress, because the
+      fraction completed is pinned at one half all the way round.
+    roles:
+    - concept: Boolean
+    multiplicity: ManyToOne
+    derived_by:
+    - >-
+      isCircular == straight-line distance in kilometres between the stop named by
+      Journey.originRef and the journey's destination stop < 1.0
+    verbalizes: ['{Journey} is circular: {Boolean}']
