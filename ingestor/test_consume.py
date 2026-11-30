@@ -43,15 +43,23 @@ def test_shadow_ddl_is_an_idempotent_wal_dedup_table_on_publish_time():
     )
 
 
-def test_shadow_rows_are_stamped_with_publish_time_so_writes_only_append(monkeypatch):
+def test_shadow_rows_are_stamped_with_publish_second_and_offset_so_writes_only_append(
+    monkeypatch,
+):
     # Reports arrive hours old: stamped with record time, every batch merged into the middle
-    # of the day's partition (675x write amplification, disk saturated, 2026-11-30).
-    published_ms, recorded = 1795947400000, datetime(2026, 11, 29, 1, 0, tzinfo=UTC)
+    # of the day's partition (675x write amplification, disk saturated, 2026-11-30). Stamped
+    # with the Kafka millisecond, ~13 records tie on each and every batch still rewrote the
+    # partition tail (637x). The offset makes each stamp unique and forward-moving.
+    published_ms, offset = 1795947400123, 24_242_821
+    recorded = datetime(2026, 11, 29, 1, 0, tzinfo=UTC)
     row = dict.fromkeys(name for name, _ in consume.SHADOW_COLUMNS)
     row |= {"bus_id": "T1", "line": "X5", "operator": "TEST", "lat": 52.0, "lon": 0.1}
     row |= {"bearing": 0.0, "recorded_at": recorded}
     msg = SimpleNamespace(
-        value=lambda: b"", topic=lambda: "t", timestamp=lambda: (1, published_ms)
+        value=lambda: b"",
+        topic=lambda: "t",
+        timestamp=lambda: (1, published_ms),
+        offset=lambda: offset,
     )
     bodies = []
     ok = SimpleNamespace(raise_for_status=lambda: None)
@@ -66,8 +74,14 @@ def test_shadow_rows_are_stamped_with_publish_time_so_writes_only_append(monkeyp
     assert shadow._process([msg]) == 1
 
     line = bodies[0].decode().strip()
-    assert line.endswith(f" {published_ms}000000")
+    assert line.endswith(" 1795947400242821000"), "second 1795947400, micros 242821"
     assert f"recorded_at={int(recorded.timestamp() * 1000)}i" in line
+
+
+def test_shadow_stamp_moves_forward_within_a_second_and_steps_back_only_at_the_wrap():
+    stamps = [consume.shadow_stamp_us(5_000, o) for o in (998_998, 998_999, 999_999)]
+    assert stamps == sorted(stamps) == [5_998_998, 5_998_999, 5_999_999]
+    assert consume.shadow_stamp_us(5_999, 1_000_000) == 5_000_000
 
 
 def test_dead_letter_ddl_is_an_idempotent_wal_table_bounded_to_thirty_days():

@@ -8,15 +8,15 @@ The stream's shadow sink: consume Position reports and write them to bus_positio
 
 The ghost-stream-consumer process (ADR-0012). At-least-once: a batch's offsets are committed
 only after QuestDB has accepted the batch, and a replayed batch is harmless because the
-shadow table deduplicates on (timestamp, operator, bus_id), with the publish time (the Kafka
-record's timestamp) as its designated timestamp. It arrives in order, so writes only append;
-the report's own time (SIRI RecordedAtTime), often hours old, stays in recorded_at. A transient
-failure (QuestDB or the registry unreachable) retries the same batch with backoff and commits
-nothing. A record that can never be processed (bytes that will not decode, a schema id the
-registry never issued, a value QuestDB refuses) becomes a dead letter (ingestor/deadletter.py),
-durably recorded before the offset is committed past it, so one poison pill never jams the
-stream. Anything else crashes the process, and the restart policy brings it back at the last
-committed offset.
+shadow table deduplicates on (timestamp, operator, bus_id), stamped by shadow_stamp_us (the
+publish second plus the offset): unique, forward-moving and the same on replay, so writes only
+append. The report's own time (SIRI RecordedAtTime), often hours old, stays in recorded_at.
+A transient failure (QuestDB or the registry unreachable) retries the same batch with backoff
+and commits nothing. A record that can never be processed (bytes that will not decode, a
+schema id the registry never issued, a value QuestDB refuses) becomes a dead letter
+(ingestor/deadletter.py), durably recorded before the offset is committed past it, so one
+poison pill never jams the stream. Anything else crashes the process, and the restart policy
+brings it back at the last committed offset.
 
 Environment:
     KAFKA_BOOTSTRAP: Broker bootstrap servers (required).
@@ -75,6 +75,33 @@ a schema id the registry has never issued, or bytes that will not decode.
   TRANSIENT, or the dead-letter reason code (deadletter.SINK_REJECTED,
   deadletter.UNKNOWN_SCHEMA_ID or deadletter.CORRUPT_BYTES).
 
+<a id="consume.shadow_stamp_us"></a>
+
+### shadow\_stamp\_us
+
+```python
+def shadow_stamp_us(published_ms, offset)
+```
+
+The shadow table's designated timestamp: the publish second, the offset as micros.
+
+A WAL dedup table only appends when each batch starts after the last one ended. Kafka
+timestamps are milliseconds and ~13 records share each one, so stamping with them made
+every batch rewrite the partition tail (637x write amplification, 2026-11-30). The offset
+is unique, rises with the publish time and is the same on replay, so the stamp moves
+forward and a replay still overwrites its own row. Sub-second precision is given up:
+the report's own time is in recorded_at.
+
+**Arguments**:
+
+- `published_ms` - The Kafka record's timestamp (epoch ms).
+- `offset` - The record's offset on its (single) partition.
+  
+
+**Returns**:
+
+  Epoch microseconds.
+
 <a id="consume.QuestSink"></a>
 
 ### QuestSink
@@ -113,11 +140,11 @@ Create the table if it does not exist, and hold it to its TTL.
 def write(rows)
 ```
 
-Write rows in one ILP request, each stamped with its publish time.
+Write rows in one ILP request, each stamped with its shadow stamp.
 
 **Arguments**:
 
-- `rows` - Position report rows; published_at (epoch ms) becomes the designated
+- `rows` - Position report rows; stamp_us (shadow_stamp_us) becomes the designated
   timestamp, so a replayed row lands on the same key and is deduplicated.
   
 

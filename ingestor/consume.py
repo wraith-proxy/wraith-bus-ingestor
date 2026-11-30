@@ -2,15 +2,15 @@
 
 The ghost-stream-consumer process (ADR-0012). At-least-once: a batch's offsets are committed
 only after QuestDB has accepted the batch, and a replayed batch is harmless because the
-shadow table deduplicates on (timestamp, operator, bus_id), with the publish time (the Kafka
-record's timestamp) as its designated timestamp. It arrives in order, so writes only append;
-the report's own time (SIRI RecordedAtTime), often hours old, stays in recorded_at. A transient
-failure (QuestDB or the registry unreachable) retries the same batch with backoff and commits
-nothing. A record that can never be processed (bytes that will not decode, a schema id the
-registry never issued, a value QuestDB refuses) becomes a dead letter (ingestor/deadletter.py),
-durably recorded before the offset is committed past it, so one poison pill never jams the
-stream. Anything else crashes the process, and the restart policy brings it back at the last
-committed offset.
+shadow table deduplicates on (timestamp, operator, bus_id), stamped by shadow_stamp_us (the
+publish second plus the offset): unique, forward-moving and the same on replay, so writes only
+append. The report's own time (SIRI RecordedAtTime), often hours old, stays in recorded_at.
+A transient failure (QuestDB or the registry unreachable) retries the same batch with backoff
+and commits nothing. A record that can never be processed (bytes that will not decode, a
+schema id the registry never issued, a value QuestDB refuses) becomes a dead letter
+(ingestor/deadletter.py), durably recorded before the offset is committed past it, so one
+poison pill never jams the stream. Anything else crashes the process, and the restart policy
+brings it back at the last committed offset.
 
 Environment:
     KAFKA_BOOTSTRAP: Broker bootstrap servers (required).
@@ -146,6 +146,28 @@ def classify(exc):
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
+def shadow_stamp_us(published_ms, offset):
+    """The shadow table's designated timestamp: the publish second, the offset as micros.
+
+    A WAL dedup table only appends when each batch starts after the last one ended. Kafka
+    timestamps are milliseconds and ~13 records share each one, so stamping with them made
+    every batch rewrite the partition tail (637x write amplification, 2026-11-30). The offset
+    is unique, rises with the publish time and is the same on replay, so the stamp moves
+    forward and a replay still overwrites its own row. Sub-second precision is given up:
+    the report's own time is in recorded_at.
+
+    Args:
+        published_ms: The Kafka record's timestamp (epoch ms).
+        offset: The record's offset on its (single) partition.
+
+    Returns:
+        Epoch microseconds.
+    """
+    # ponytail: steps back once per million offsets (~45 min), one tail rewrite each time;
+    # a wider offset field needs a nanosecond designated timestamp.
+    return published_ms // 1000 * 1_000_000 + offset % 1_000_000
+
+
 def _epoch_ms(stamp):
     """Avro timestamp-millis decodes to a datetime; the column holds epoch milliseconds."""
     return (stamp - _EPOCH) // timedelta(milliseconds=1)
@@ -172,17 +194,17 @@ class QuestSink:
         ensure_table(self.url, shadow_ddl(self.table), self.table, SHADOW_TTL, QUESTDB_TIMEOUT_S)
 
     def write(self, rows):
-        """Write rows in one ILP request, each stamped with its publish time.
+        """Write rows in one ILP request, each stamped with its shadow stamp.
 
         Args:
-            rows: Position report rows; published_at (epoch ms) becomes the designated
+            rows: Position report rows; stamp_us (shadow_stamp_us) becomes the designated
                 timestamp, so a replayed row lands on the same key and is deduplicated.
 
         Raises:
             requests.RequestException: QuestDB rejected the batch or could not be reached.
         """
         body = "".join(
-            to_ilp(row, self.table, ts_ns=row["published_at"] * 1_000_000) + "\n" for row in rows
+            to_ilp(row, self.table, ts_ns=row["stamp_us"] * 1000) + "\n" for row in rows
         )
         r = requests.post(f"{self.url}/write", data=body.encode(), timeout=QUESTDB_TIMEOUT_S)
         r.raise_for_status()
@@ -413,7 +435,7 @@ class ShadowConsumer:
             self._deserialise(msg.value(), SerializationContext(msg.topic(), MessageField.VALUE))
         )
         row["recorded_at"] = _epoch_ms(row["recorded_at"])
-        row["published_at"] = msg.timestamp()[1]
+        row["stamp_us"] = shadow_stamp_us(msg.timestamp()[1], msg.offset())
         return row
 
     def _commit(self, records):
