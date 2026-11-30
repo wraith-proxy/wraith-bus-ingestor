@@ -72,3 +72,17 @@ def test_ontology_passes_do_not_satisfy_the_gate(monkeypatch, tmp_path, capsys):
     assert validate.main() == 1
     out = capsys.readouterr().out
     assert "bind to contract columns" in out and "nothing checked" in out
+
+
+def test_no_ontology_skips_the_ontology_check(monkeypatch, tmp_path, capsys):
+    assert _run(monkeypatch, tmp_path) == 0
+    assert "bind to contract columns" not in capsys.readouterr().out
+
+
+def test_missing_ossie_model_fails_without_a_traceback(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(validate, "DEFAULT_MARTS", str(tmp_path / "no-default.duckdb"))
+    monkeypatch.setattr(validate, "DEFAULT_GTFS", None)
+    argv = ["validate.py", "--questdb", DEAD_QUESTDB, "--ossie", str(tmp_path / "gone.yaml")]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert validate.main() == 1
+    assert "gone.yaml" in capsys.readouterr().out
