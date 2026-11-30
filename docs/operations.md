@@ -998,7 +998,7 @@ The **shadow sink** is the `stream-consumer` service (`ingestor/consume.py`, con
 `ghost-stream-consumer`, 256m), in consumer group `bus-positions-shadow-sink`. It creates
 `bus_positions_stream` by DDL before consuming (the live table's columns, WAL,
 `DEDUP UPSERT KEYS(timestamp, operator, bus_id)`, designated timestamp = the publish second plus the offset as micros,
-`TTL 3 DAYS` because the archiver only moves `bus_positions`), then loops: poll up to 500
+`TTL 1 DAY`, about 2.5 GB a day, because the archiver only moves `bus_positions`), then loops: poll up to 500
 records, decode through the registry, one ILP write, and commit only once QuestDB has
 accepted it. QuestDB or the registry away: the same batch is retried with backoff (1 s
 doubling to 30 s), nothing committed. A record that can never be processed becomes a

@@ -38,7 +38,7 @@ def test_shadow_ddl_is_an_idempotent_wal_dedup_table_on_publish_time():
 
     assert ddl.startswith("CREATE TABLE IF NOT EXISTS t (bus_id SYMBOL, lat FLOAT,")
     assert ddl.endswith(
-        "timestamp(timestamp) PARTITION BY DAY TTL 3 DAYS WAL "
+        "timestamp(timestamp) PARTITION BY DAY TTL 1 DAY WAL "
         "DEDUP UPSERT KEYS(timestamp, operator, bus_id);"
     )
 
