@@ -4,6 +4,7 @@ when nothing was checked; a bare run keeps degrading to a skip (CI has no engine
 No live QuestDB or warehouse: QuestDB points at a closed port, marts at tmp files."""
 
 import importlib.util
+import shutil
 import sys
 from pathlib import Path
 
@@ -88,3 +89,50 @@ def test_missing_ontology_file_fails_without_a_traceback(monkeypatch, tmp_path, 
     monkeypatch.setattr(sys, "argv", argv)
     assert validate.main() == 1
     assert "gone.yaml" in capsys.readouterr().out
+
+
+def _contracts_copy(monkeypatch, tmp_path, name, text):
+    """Point validate at a copy of contracts/ in which file `name` holds `text`."""
+    copy = tmp_path / "contracts"
+    shutil.copytree(ROOT / "contracts", copy, ignore=shutil.ignore_patterns("__pycache__"))
+    (copy / name).write_text(text)
+    monkeypatch.setattr(validate, "HERE", str(copy))
+    monkeypatch.setattr(validate, "DEFAULT_MARTS", str(tmp_path / "no-default.duckdb"))
+    monkeypatch.setattr(validate, "DEFAULT_GTFS", None)
+    return copy
+
+
+def test_broken_gtfs_contract_does_not_fail_the_marts_gate(monkeypatch, tmp_path, capsys):
+    """build.sh and cutover.sh gate on positions and marts: GTFS has its own refresh."""
+    copy = _contracts_copy(monkeypatch, tmp_path, "gtfs-timetable.odcs.yaml", "- broken\n")
+    # the live obligations of the two selected contracts are not under test here
+    monkeypatch.setattr(
+        validate, "validate_contract", lambda path, engines, res: res.ok(Path(path).name)
+    )
+    marts = tmp_path / "marts.duckdb"
+    duckdb.connect(str(marts)).close()
+    argv = ["validate.py", "--questdb", DEAD_QUESTDB, "--marts", str(marts)]
+    for name in ("bus-positions.odcs.yaml", "bus-marts.odcs.yaml"):
+        argv += ["--contract", str(copy / name)]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert validate.main() == 0
+    out = capsys.readouterr().out
+    assert "bind to contract columns" in out and "'gtfs' is not selected" in out
+
+
+MALFORMED_CONTRACTS = {
+    "empty file": "",
+    "list root": "- a\n",
+    "schema null": "schema:\n",
+    "property without name": "schema: [{name: t, properties: [{logicalType: string}]}]\n",
+    "enum of plain strings": "schema: [{name: t, properties: [{name: p, enum: [a, b]}]}]\n",
+}
+
+
+@pytest.mark.parametrize("case", MALFORMED_CONTRACTS)
+def test_malformed_contract_fails_without_a_traceback(monkeypatch, tmp_path, capsys, case):
+    name = "bus-marts.odcs.yaml"
+    _contracts_copy(monkeypatch, tmp_path, name, MALFORMED_CONTRACTS[case])
+    monkeypatch.setattr(sys, "argv", ["validate.py", "--questdb", DEAD_QUESTDB])
+    assert validate.main() == 1
+    assert f"- {name}" in capsys.readouterr().out

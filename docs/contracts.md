@@ -192,7 +192,9 @@ The **sidecar** holds:
 
 `contracts/ontology_check.py` runs as part of `contracts/validate.py`
 (`--no-ontology` turns it off). It reads YAML only, so it runs in full in CI
-with no database; a missing file fails it. It fails when:
+with no database; a missing file fails it. With `--contract`, only bindings into
+the named contracts are judged: the rest are reported as skipped, and the other
+contract files are not opened. It fails when:
 
 - a file has a key the pinned schema does not allow, a duplicate name, or a
   mapping reference that does not name the file it was given;
@@ -202,14 +204,16 @@ with no database; a missing file fails it. It fails when:
 - an entity has no identifier or objects, an entity or relationship has no
   description, or a relationship is neither mapped, derived nor computed;
 - a value type is not built on a base type, or has a constraint other than
-  `IN (...)` or `REGEXP_LIKE(...)`;
+  `IN (...)` or `REGEXP_LIKE(...)`, or `requires` appears anywhere else;
+- a concept extends an unknown one;
 - a value type does not fit its column's type (an explicit `CAST` in the mapping
   excuses it), a contract example misses a pattern, or an `IN` list differs from
   the contract's enum;
 - a one-to-many link is declared from the one side, or one mapping reads more
   than one dataset;
-- a dotted path in a derivation does not resolve (the rest of the expression is
-  not parsed);
+- a derivation names no dotted concept path, or one that does not resolve (the
+  rest of the expression is not parsed);
+- a contract file is not shaped as the check reads it;
 - a `row_grain` identifier differs from the contract's primary key;
 - the sidecar names something that does not exist, a function pointer has no
   such file or top-level def or class, or an enum list differs from its

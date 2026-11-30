@@ -93,10 +93,8 @@ def test_composite_primary_key_becomes_one_concatenated_entity():
 def test_metric_bound_to_a_missing_column_fails_validation(tmp_path):
     contracts_dir = ROOT / "contracts"
     v = _load(contracts_dir / "validate.py", "validate")
-    contracts = {
-        alias: yaml.safe_load((contracts_dir / name).read_text())
-        for alias, name in v.ontology_check.CONTRACT_FILES.items()
-    }
+    res = v.Result()
+    contracts = v.ontology_check.load_contracts(contracts_dir, None, res)
     m = copy.deepcopy(_model())
     next(x for x in m["metrics"] if x["name"] == "locality_stop_count")["expression"]["sql"] = (
         "SUM(Locality.noSuchField)"
@@ -107,7 +105,6 @@ def test_metric_bound_to_a_missing_column_fails_validation(tmp_path):
     for path in files:
         path.write_text((contracts_dir / path.name).read_text())
     files[2].write_text(yaml.safe_dump(m))
-    res = v.Result()
     v.ontology_check.check(*files, contracts, res)
     assert any("locality_stop_count" in f and "noSuchField" in f for f in res.failures)
 

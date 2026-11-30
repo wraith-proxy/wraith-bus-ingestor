@@ -6,7 +6,9 @@ every declared object and property must exist with a compatible type, every
 required property must be non-null, every declared key must be unique, and
 every quality rule must hold. The ontology (the Ossie ontology, mapping, semantic
 model and local sidecar; see ontology_check) is checked against the contract
-files on every run, database or not. --ontology, --mapping, --ossie and --sidecar
+files on every run, database or not. With --contract it judges bindings into those
+contracts only (matched by file name, read from beside this script); the others are
+skipped and not even opened. --ontology, --mapping, --ossie and --sidecar
 replace those four files; a missing one is a failure, and only --no-ontology
 turns the check off.
 
@@ -40,6 +42,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
 import ontology_check  # noqa: E402
+import ontology_shapes  # noqa: E402
 
 import hostenv  # noqa: E402
 
@@ -559,7 +562,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--contract", action="append", default=None,
-                    help="ODCS contract to validate (repeatable; default: both)")
+                    help="ODCS contract to validate (repeatable; default: all three). "
+                         "The ontology check then judges bindings into these only")
     ap.add_argument("--ontology", default=os.path.join(HERE, "ontology.ossie.yaml"))
     ap.add_argument("--mapping", default=os.path.join(HERE, "mapping.ossie.yaml"),
                     help="its iri references must resolve to the --ontology and --ossie files")
@@ -584,9 +588,8 @@ def main():
               else f"{len(problems)} generated file(s) drifted")
         return 1 if problems else 0
 
-    paths = args.contract or [os.path.join(HERE, f) for f in
-                              ("bus-positions.odcs.yaml", "bus-marts.odcs.yaml",
-                               "gtfs-timetable.odcs.yaml")]
+    paths = args.contract or [os.path.join(HERE, f)
+                              for f in ontology_check.CONTRACT_FILES.values()]
 
     gate = args.marts is not None
     engines, res = {}, Result()
@@ -607,9 +610,11 @@ def main():
         print(f"\033[31mquestdb unavailable:\033[0m {str(exc).splitlines()[0][:120]}")
         engines.pop("custom", None)
 
-    contracts = {}
     for path in paths:
-        server = (yaml.safe_load(open(path)).get("servers") or [{}])[0]
+        contract = ontology_shapes.load(path, ontology_shapes.CONTRACT, res)
+        if contract is None:
+            continue
+        server = (contract.get("servers") or [{}])[0]
         server_type = server.get("type")
         if server.get("server") == "gtfs-served" and "gtfs-served" not in engines:
             print(f"\n\033[33mskipping {os.path.basename(path)}: GTFS database unavailable\033[0m")
@@ -621,17 +626,16 @@ def main():
         if server_type == "custom" and "custom" not in engines:
             print(f"\n\033[33mskipping {os.path.basename(path)}: QuestDB unreachable\033[0m")
             continue
-        contracts[os.path.basename(path)] = validate_contract(path, engines, res)
+        validate_contract(path, engines, res)
 
     contract_passes = res.passes  # the gate is judged on these, not on ontology passes
     if not args.no_ontology:
         # Reads contract YAML only, so it runs even when no database is available.
-        bound = {}
-        for alias, name in ontology_check.CONTRACT_FILES.items():
-            with open(os.path.join(HERE, name)) as fh:
-                bound[alias] = yaml.safe_load(fh)
-        ontology_check.check(
-            args.ontology, args.mapping, args.ossie, args.sidecar, bound, res)
+        selected = [os.path.basename(p) for p in args.contract] if args.contract else None
+        bound = ontology_check.load_contracts(HERE, selected, res)
+        if bound is not None:
+            ontology_check.check(
+                args.ontology, args.mapping, args.ossie, args.sidecar, bound, res)
 
     if gate and "duckdb" not in engines:
         res.fail("gate", "the marts file requested with --marts is unavailable: nothing checked")
