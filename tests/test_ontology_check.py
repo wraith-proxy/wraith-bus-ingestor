@@ -24,6 +24,7 @@ def _load(name):
 
 validate = _load("validate")
 ontology_check = _load("ontology_check")
+SIDECAR = CONTRACTS_DIR / "ontology.sidecar.yaml"
 
 
 def col(name, logical="string", pk=False, required=True, **extra):
@@ -191,6 +192,11 @@ class Case:
         res = validate.Result()
         ontology_check.check(*paths, sidecar, contracts, res, **kwargs)
         return res
+
+
+def function(implementation="backend/app.py::predict", **extra):
+    """One sidecar function entry; by default it points at a symbol this repo really has."""
+    return {"implementation": implementation, **extra}
 
 
 def assert_fails(res, *needles):
@@ -394,7 +400,7 @@ def test_derived_relationship_needs_no_mapping(tmp_path):
 def test_relationship_a_sidecar_function_computes_needs_no_mapping(tmp_path):
     case = Case()
     case.add("m", "String")
-    case.sidecar = {"functions": {"f": {"computes": ["Thing.m"]}}}
+    case.sidecar = {"functions": {"f": function(computes=["Thing.m"])}}
     assert case.run(tmp_path).failures == []
 
 
@@ -543,13 +549,18 @@ def keyed(*pk):
     return case
 
 
+def row_grain(case, *names):
+    case.sidecar = {"row_grain": list(names)}
+    return case
+
+
 def test_row_grain_identifier_must_match_the_contracts_primary_key(tmp_path):
-    res = keyed("code").run(tmp_path, row_grain=["Thing"])
+    res = row_grain(keyed("code"), "Thing").run(tmp_path)
     assert_fails(res, "Thing", "primaryKey", "'owner'")
 
 
 def test_row_grain_identifier_matching_the_primary_key_passes(tmp_path):
-    assert keyed("code", "owner").run(tmp_path, row_grain=["Thing"]).failures == []
+    assert row_grain(keyed("code", "owner"), "Thing").run(tmp_path).failures == []
 
 
 def test_derived_view_is_not_held_to_the_contracts_primary_key(tmp_path):
@@ -558,7 +569,7 @@ def test_derived_view_is_not_held_to_the_contracts_primary_key(tmp_path):
 
 
 def test_row_grain_naming_no_entity_fails(tmp_path):
-    assert_fails(Case().run(tmp_path, row_grain=["Ghost"]), "Ghost", "row_grain")
+    assert_fails(row_grain(Case(), "Ghost").run(tmp_path), "Ghost", "row_grain")
 
 
 # --- wrong side: one-to-many written from the one side --------------------------------------
@@ -688,7 +699,7 @@ def test_real_ontology_binds_cleanly_to_real_contracts_and_is_pinned(capsys):
     }
     files = [CONTRACTS_DIR / f"{n}.ossie.yaml" for n in ("ontology", "mapping", "metrics")]
     res = validate.Result()
-    ontology_check.check(*files, None, contracts, res)
+    ontology_check.check(*files, SIDECAR, contracts, res)
     assert res.failures == []
     # `operator` is optional in the positions contract and part of both identifiers
     assert sorted(w.split(":")[0] for w in res.warnings) == [
@@ -696,7 +707,7 @@ def test_real_ontology_binds_cleanly_to_real_contracts_and_is_pinned(capsys):
         "Vehicle.vehicleOperatedBy.operatorRef",
     ]
     assert "optional per the contract" in capsys.readouterr().out
-    for path in files[:2]:
+    for path in (*files[:2], SIDECAR):
         head = "\n".join(path.read_text().splitlines()[:10])
         assert "e53fda3c61ebe1bfb169e2c341529426fb348ee7" in head
         assert "c6ecd781c3ec43326432b00a938e5bfe24584877" in head
@@ -845,8 +856,21 @@ MALFORMED = {
     ),
     "null sidecar functions": lambda c: setattr(c, "sidecar", {"functions": None}),
     "null sidecar function": lambda c: setattr(c, "sidecar", {"functions": {"f": None}}),
-    "null computes": lambda c: setattr(c, "sidecar", {"functions": {"f": {"computes": None}}}),
-    "scalar computes": lambda c: setattr(c, "sidecar", {"functions": {"f": {"computes": "a.b"}}}),
+    "null computes": lambda c: setattr(
+        c, "sidecar", {"functions": {"f": function(computes=None)}}
+    ),
+    "scalar computes": lambda c: setattr(
+        c, "sidecar", {"functions": {"f": function(computes="a.b")}}
+    ),
+    "function without implementation": lambda c: setattr(c, "sidecar", {"functions": {"f": {}}}),
+    "sidecar binding": lambda c: setattr(c, "sidecar", {"bindings": {}}),
+    "sidecar nullability": lambda c: setattr(
+        c, "sidecar", {"display_unread": {"Thing.n": {"nullable": True}}}
+    ),
+    "function inputs": lambda c: setattr(c, "sidecar", {"functions": {"f": function(inputs=[])}}),
+    "scalar enum": lambda c: setattr(c, "sidecar", {"enums": {"Code": "a"}}),
+    "non-string display key": lambda c: setattr(c, "sidecar", {"display_unread": {5: {}}}),
+    "non-string row_grain": lambda c: setattr(c, "sidecar", {"row_grain": [["Thing"]]}),
     "extends cycle beside a built-in": lambda c: (
         _set(c.concept("Code"), "extends", ["OwnerRef", "String"]),
         _set(c.concept("OwnerRef"), "extends", ["Code"]),
@@ -862,6 +886,166 @@ def test_malformed_input_fails_without_a_traceback(tmp_path, name):
     case = Case()
     MALFORMED[name](case)
     assert case.run(tmp_path).failures
+
+
+# --- sidecar: function pointers -------------------------------------------------------------
+
+
+def pointing(tmp_path, implementation, source="async def serve():\n    pass\n"):
+    """Check a sidecar function against a repo root holding only pkg/mod.py."""
+    (tmp_path / "pkg").mkdir(exist_ok=True)
+    (tmp_path / "pkg" / "mod.py").write_text(source)
+    case = Case()
+    case.sidecar = {"functions": {"f": function(implementation)}}
+    return case.run(tmp_path, repo=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["def serve():\n    pass\n", "async def serve():\n    pass\n", "class serve:\n    x = 1\n"],
+)
+def test_function_pointer_to_a_top_level_symbol_under_the_repo_root_passes(tmp_path, source):
+    assert pointing(tmp_path, "pkg/mod.py::serve", source).failures == []
+
+
+@pytest.mark.parametrize(
+    "implementation, needle",
+    [
+        ("pkg/nope.py::serve", "'pkg/nope.py'"),
+        ("backend/app.py::predict", "'backend/app.py'"),  # real, but not under this root
+        ("pkg/mod.py::nope", "'nope'"),
+        ("pkg/mod.py::serv", "'serv'"),
+        ("pkg/mod.py::inner", "'inner'"),  # not top level
+        ("pkg/mod.py", "path::symbol"),
+        ("pkg/mod.py::", "path::symbol"),
+        ("../outside.py::serve", "'../outside.py'"),
+    ],
+)
+def test_function_pointer_that_does_not_resolve_fails(tmp_path, implementation, needle):
+    (tmp_path.parent / "outside.py").write_text("def serve():\n    pass\n")
+    source = "def serve():\n    def inner():\n        pass\n"
+    assert_fails(pointing(tmp_path, implementation, source), "f", "implementation", needle)
+
+
+@pytest.mark.parametrize("computed", ["Thing.ghost", "Ghost.n", "Thing", "Thing.n.x"])
+def test_computes_naming_no_relationship_fails(tmp_path, computed):
+    case = Case()
+    case.sidecar = {"functions": {"f": function(computes=[computed])}}
+    assert_fails(case.run(tmp_path), "f", "computes", repr(computed))
+
+
+# --- sidecar: enum lists agree with the IN constraints, both directions ----------------------
+
+
+def listed(enums, requires="Code IN ('a', 'b')"):
+    case = Case()
+    if requires:
+        case.concept("Code")["requires"] = [requires]
+    case.sidecar = {"enums": enums}
+    return case
+
+
+def test_enum_list_agreeing_with_the_constraint_passes(tmp_path):
+    assert listed({"Code": ["b", "a"]}).run(tmp_path).failures == []
+
+
+def test_enum_list_with_a_value_the_constraint_forbids_fails(tmp_path):
+    assert_fails(listed({"Code": ["a", "b", "z"]}).run(tmp_path), "Code", "enums", "'z'")
+
+
+def test_constraint_with_a_value_the_enum_list_lacks_fails(tmp_path):
+    assert_fails(listed({"Code": ["a"]}).run(tmp_path), "Code", "enums", "'b'")
+
+
+def test_in_value_type_without_an_enum_list_fails(tmp_path):
+    assert_fails(listed({}).run(tmp_path), "Code", "enums", "no list")
+
+
+@pytest.mark.parametrize("name", ["Code", "Ghost", "Thing"])
+def test_enum_list_without_an_in_constraint_fails(tmp_path, name):
+    case = listed({name: ["a"]}, requires=None)
+    assert_fails(case.run(tmp_path), name, "enums", "no value type with an IN")
+
+
+# --- sidecar: parked display metadata names only real things --------------------------------
+
+
+def displayed(entries):
+    case = Case()
+    case.sidecar = {"display_unread": entries}
+    return case
+
+
+def test_display_entries_naming_real_things_pass(tmp_path):
+    entries = {
+        "Thing": {"displayName": "Thing", "titleProperty": "code", "icon": "bus"},
+        "Thing.ownedBy": {"displayName": "owned by", "orderBy": "n"},
+        "Code": {"renderHints": {"colorMap": {"a": "red"}}},
+    }
+    assert displayed(entries).run(tmp_path).failures == []
+
+
+@pytest.mark.parametrize("name", ["Ghost", "Thing.ghost", "Ghost.n", "Thing.n.x"])
+def test_display_entry_naming_a_missing_thing_fails(tmp_path, name):
+    res = displayed({name: {"displayName": "x"}}).run(tmp_path)
+    assert_fails(res, name, "display_unread")
+
+
+@pytest.mark.parametrize("key", ["titleProperty", "orderBy"])
+@pytest.mark.parametrize("on", ["Thing", "Thing.ownedBy", "Code"])
+def test_display_property_pointer_must_name_a_relationship_of_the_concept(tmp_path, key, on):
+    res = displayed({on: {key: "ownerRef"}}).run(tmp_path)  # Owner's, not Thing's or Code's
+    assert_fails(res, on, key, "'ownerRef'")
+
+
+# --- residual false passes ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "node, wrong",
+    [
+        (lambda c: c.thing["object_mappings"][0], "Owner"),
+        (lambda c: c.thing["link_mappings"][0]["object_mapping"], "Owner"),
+        (lambda c: c.child("ownedBy")["object_mapping"], "Thing"),
+        (lambda c: c.child("n")["object_mapping"], "Code"),
+    ],
+)
+def test_object_mapping_naming_a_declared_but_wrong_concept_fails(tmp_path, node, wrong):
+    case = Case()
+    node(case)["concept"] = wrong
+    assert_fails(case.run(tmp_path), "mapping step", f"concept {wrong!r}")
+
+
+def test_object_mapping_naming_the_right_concept_passes(tmp_path):
+    case = Case()
+    case.thing["object_mappings"][0]["concept"] = "Thing"
+    case.child("ownedBy")["object_mapping"] = {"concept": "Owner", "expression": "Thing.ownerRef"}
+    case.child("n")["object_mapping"]["concept"] = "String"
+    assert case.run(tmp_path).failures == []
+
+
+@pytest.mark.parametrize("extends", [["String", "Integer"], ["OwnerRef", "Integer"]])
+def test_value_type_extending_two_different_built_ins_fails(tmp_path, extends):
+    case = Case()
+    case.concept("Code")["extends"] = extends
+    assert_fails(case.run(tmp_path), "Code", "built-in", "Integer", "String")
+
+
+def test_value_type_reaching_one_built_in_twice_passes(tmp_path):
+    case = Case()
+    case.concept("Code")["extends"] = ["OwnerRef", "String"]
+    assert case.run(tmp_path).failures == []
+
+
+# --- the real sidecar -----------------------------------------------------------------------
+
+
+def test_real_sidecar_points_both_estimators_at_the_shared_predict_function():
+    sidecar = yaml.safe_load(SIDECAR.read_text())
+    for name in ("rateVehicle", "predictArrival"):
+        assert sidecar["functions"][name]["implementation"] == "backend/app.py::predict"
+    assert "Vehicle" not in sidecar.get("row_grain", [])  # a derived view, many pings each
+    assert "no reader yet" in SIDECAR.read_text()
 
 
 # --- guards ---------------------------------------------------------------------------------

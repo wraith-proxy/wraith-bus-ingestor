@@ -53,6 +53,8 @@ _EXPRESSION_RE = re.compile(
 )
 _DOTTED_PATH_RE = re.compile(r"\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
 _METRIC_REF_RE = re.compile(r"\b([A-Za-z_]\w*)\.([A-Za-z_]\w*)\b(?!\s*\()")
+# A sidecar function pointer.
+_POINTER_RE = re.compile(r"(?P<file>[^:]+)::(?P<symbol>[A-Za-z_]\w*)")
 
 
 # One value type bound to one dataset field by the mapping;
@@ -143,7 +145,7 @@ _MAPPING = _Obj(
     {"description": None, "nonportable_extensions": None},
 )
 
-# The semantic model and sidecar are open: only what this module reads is shaped.
+# The semantic model is open: only what this module reads is shaped.
 _EXPRESSION = _Obj("expression", {"sql": str}, closed=False)
 _FIELD = _Obj(
     "field", {"name": str, "expression": _EXPRESSION}, closed=False, named="name", nested=True
@@ -168,11 +170,32 @@ _MODEL = _Obj(
     {"relationships": _List(_JOIN), "metrics": _List(_METRIC)},
     closed=False,
 )
-_FUNCTION = _Obj("function", {}, {"computes": _List(str)}, closed=False)
-_SIDECAR = _Obj("sidecar", {}, {"functions": _Map(_FUNCTION)}, closed=False)
+
+# The sidecar is closed: it holds no bindings and no nullability.
+_FUNCTION = _Obj(
+    "function", {"implementation": str}, {"computes": _List(str), "description": None}
+)
+# Display entry keys whose value names a relationship of the entry's concept.
+_DISPLAY_POINTERS = ("titleProperty", "orderBy")
+_DISPLAY = _Obj(
+    "display entry",
+    {},
+    dict.fromkeys(("displayName", "pluralDisplayName", "icon", "status", *_DISPLAY_POINTERS), str)
+    | {"renderHints": None},
+)
+_SIDECAR = _Obj(
+    "sidecar",
+    {},
+    {
+        "functions": _Map(_FUNCTION),
+        "enums": _Map(_STRINGS),
+        "row_grain": _List(str),
+        "display_unread": _Map(_DISPLAY),
+    },
+)
 
 
-def check(ontology, mapping, model, sidecar, contracts, res, repo=ROOT, row_grain=()):
+def check(ontology, mapping, model, sidecar, contracts, res, repo=ROOT):
     """Check the ontology, its mapping and the semantic model against the contracts.
 
     Args:
@@ -183,8 +206,6 @@ def check(ontology, mapping, model, sidecar, contracts, res, repo=ROOT, row_grai
         contracts: {dataset source alias: parsed contract}.
         res: Result that receives every pass, warning and failure.
         repo: Repository root the sidecar's function pointers resolve against.
-        row_grain: Entity concepts whose identifier must equal the contract object's
-            primaryKey (derived views are left out).
     """
     failed_before = len(res.failures)
     onto, mapped, semantic, local = (
@@ -216,7 +237,11 @@ def check(ontology, mapping, model, sidecar, contracts, res, repo=ROOT, row_grai
     _check_complete(binder, mapped, computed, res)
     _check_derivations(binder, res)
     _check_columns(binder, res)
-    _check_primary_keys(binder, row_grain, res)
+    _check_primary_keys(binder, local.get("row_grain", []), res)
+    if sidecar:
+        _check_functions(binder, local.get("functions", {}), Path(repo), res)
+        _check_enums(binder, local.get("enums", {}), res)
+        _check_display(binder, local.get("display_unread", {}), res)
     optional = _check_nullability(binder, res)
     if len(res.failures) == failed_before:
         bound = {tuple(leaf.ref.split(".")[:2]) for leaf in binder.leaves}
@@ -267,6 +292,7 @@ def _walk(spec, node, where, key, res):
             res.fail(where, f"shape: {key} must be a mapping, got {node!r}")
         elif isinstance(spec, _Map):
             for name, value in node.items():
+                _walk(str, name, where, f"a key of {key}", res)
                 _walk(spec.item, value, f"{where}.{name}", name, res)
         else:
             _walk_object(spec, node, where, res)
@@ -289,11 +315,17 @@ def _check_concepts(binder, res):
     known = binder.concepts.keys() | BUILT_INS
     for name, concept in binder.concepts.items():
         if concept["type"] == "ValueType":
-            if binder.built_in(name) is None:
+            reached = binder.built_ins(name)
+            if not reached:
                 res.fail(
                     name,
                     "value type: `extends` does not resolve to a built-in "
                     f"({', '.join(sorted(BUILT_INS))})",
+                )
+            elif len(reached) > 1:
+                res.fail(
+                    name,
+                    f"value type: `extends` reaches more than one built-in: {', '.join(reached)}",
                 )
             for text in concept.get("requires", []):
                 if _constraint(name, text) is None:
@@ -477,6 +509,66 @@ def _check_nullability(binder, res):
     )
 
 
+def _check_functions(binder, functions, repo, res):
+    """Pointers name a top-level def or class under `repo`; `computes` names relationships."""
+    for name, function in functions.items():
+        match = _POINTER_RE.fullmatch(function["implementation"])
+        if not match:
+            res.fail(name, f"implementation {function['implementation']!r} is not path::symbol")
+        else:
+            file, symbol = match["file"], match["symbol"]
+            source = (repo / file).resolve()
+            if not (source.is_relative_to(repo.resolve()) and source.is_file()):
+                res.fail(name, f"implementation file {file!r} does not exist in the repository")
+            elif not re.search(
+                rf"^(?:async\s+)?(?:def|class)\s+{symbol}\b",
+                source.read_text(errors="replace"),
+                re.MULTILINE,
+            ):
+                res.fail(name, f"implementation symbol {symbol!r} not defined in {file}")
+        for computed in function.get("computes", []):
+            concept, _, relation = computed.partition(".")
+            if binder.relationship(concept, relation) is None:
+                res.fail(name, f"computes names no relationship: {computed!r}")
+
+
+def _check_enums(binder, enums, res):
+    """The one deliberate duplicate: each IN value type has an equal list, and vice versa."""
+    allowed = {
+        name: values
+        for name, concept in binder.concepts.items()
+        if concept["type"] == "ValueType" and (values := binder.constraints(name)[1]) is not None
+    }
+    for name in enums.keys() - allowed.keys():
+        res.fail(name, "enums: there is no value type with an IN constraint of this name")
+    for name, values in allowed.items():
+        if name not in enums:
+            res.fail(name, "enums: IN value type has no list in the sidecar")
+            continue
+        listed = set(enums[name])
+        if extra := listed - values:
+            res.fail(name, f"enums: list has {sorted(extra)} which the constraint forbids")
+        if missing := values - listed:
+            res.fail(name, f"enums: list lacks {sorted(missing)} which the constraint allows")
+
+
+def _check_display(binder, entries, res):
+    """Nothing reads this metadata yet, so only its names can be held to account."""
+    for name, entry in entries.items():
+        concept, dot, relation = name.partition(".")
+        if concept not in binder.concepts or (
+            dot and binder.relationship(concept, relation) is None
+        ):
+            res.fail(name, "display_unread: names no concept or relationship")
+            continue
+        for key in _DISPLAY_POINTERS:
+            if key in entry and binder.relationship(concept, entry[key]) is None:
+                res.fail(
+                    name,
+                    f"display_unread: {key} {entry[key]!r} is no relationship of {concept}",
+                )
+
+
 def _check_ref(key, ref, target, path, base, res):
     if ref.get("name") != target.get("name"):
         res.fail(
@@ -578,8 +670,12 @@ class _Binder:
             found += above
         return list(dict.fromkeys(found))
 
+    def built_ins(self, name):
+        return sorted(BUILT_INS.intersection(self.lineage(name) or []))
+
     def built_in(self, name):
-        return next((n for n in self.lineage(name) or [] if n in BUILT_INS), None)
+        found = self.built_ins(name)
+        return found[0] if len(found) == 1 else None
 
     def constraints(self, name):
         # (patterns with their declaring type, intersection of the IN lists or None)
@@ -694,8 +790,14 @@ class _Binder:
         entity = self.concepts.get(concept, {})
         is_entity = entity.get("type") == "EntityType"
         identify_by = entity.get("identify_by", [])
-        if "concept" in node and node["concept"] not in self.concepts:
-            self.res.fail(ref, f"mapping step: unknown concept {node['concept']!r}")
+        named = node.get("concept", concept)
+        if named != concept:
+            known = named in self.concepts or named in BUILT_INS
+            self.res.fail(
+                ref,
+                f"mapping step: {'wrong' if known else 'unknown'} concept {named!r}, "
+                f"this object is a {concept}",
+            )
         if "expression" in node and "referent_mappings" in node:
             self.res.fail(ref, "mapping step: both expression and referent_mappings given")
         if "referent_mappings" in node and not is_entity:
@@ -726,7 +828,9 @@ class _Binder:
         elif is_entity:
             name = identify_by[0]
             target = self.relationship(concept, name)["roles"][0]["concept"]
-            self.bind(target, node, f"{ref}.{name}")
+            # `concept` labels this entity, not its identifier: already judged above
+            part = {key: value for key, value in node.items() if key != "concept"}
+            self.bind(target, part, f"{ref}.{name}")
         else:
             self.expression(concept, node.get("expression"), ref)
 

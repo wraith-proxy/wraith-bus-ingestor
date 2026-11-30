@@ -1,0 +1,75 @@
+# Wraith Bus Ingestor -- sidecar: what the Apache Ossie ontology cannot hold.
+#
+# Pinned to the Apache Ossie spec at
+#   apache/ossie            e53fda3c61ebe1bfb169e2c341529426fb348ee7
+# and to the converter at
+#   apache/ossie-converters c6ecd781c3ec43326432b00a938e5bfe24584877
+#
+# Keyed by the names in ontology.ossie.yaml; contracts/ontology_check.py proves every
+# name is real. No bindings and no nullability here.
+---
+functions:
+  rateVehicle:
+    implementation: backend/app.py::predict
+    computes: [Vehicle.delaySeconds, Vehicle.delaySource, Vehicle.ragStatus]
+    description: >-
+      Measures schedule adherence: how far along its route the vehicle is versus
+      how much of its scheduled time has elapsed. Tries distance progress first,
+      then the stop sequence. Returns unknown -- deliberately, not as a failure
+      -- for circular routes, arrived vehicles, stale journey records, and any
+      delay exceeding a plausible fraction of the scheduled duration.
+  predictArrival:
+    implementation: backend/app.py::predict
+    computes: [Vehicle.predictedArrival, Vehicle.remainingKm]
+    description: >-
+      Aimed arrival plus the measured delay where a delay is known; otherwise the
+      regression, which is the only option for a vehicle with no timetable.
+      Resolves the model over a six-rung fallback chain from the finest grain to
+      a global fit.
+
+# Plain lists for agent consumers. Each repeats a value type's IN constraint, and the
+# check fails when the two differ.
+enums:
+  DelaySource: [progress_distance, progress_stops]
+  RagStatus: [early, on_time, late, unknown]
+
+# Parked display metadata: it has no reader yet.
+display_unread:
+  Vehicle:
+    displayName: Vehicle
+    pluralDisplayName: Vehicles
+    icon: bus
+    status: active
+    titleProperty: busId
+  Vehicle.vehicleOperatedBy:
+    displayName: operated by
+  Vehicle.busId:
+    displayName: Vehicle reference
+  Vehicle.recordedAt:
+    displayName: Position measured at
+  Vehicle.lineId:
+    displayName: Working line
+  Vehicle.journeyRef:
+    displayName: Journey reference
+  Vehicle.delaySeconds:
+    displayName: Delay
+  Vehicle.delaySource:
+    displayName: How the delay was measured
+  Vehicle.ragStatus:
+    displayName: Status
+  Operator:
+    displayName: Operator
+    pluralDisplayName: Operators
+    icon: building
+    status: active
+    titleProperty: operatorRef
+  RagStatus:
+    renderHints:
+      colorMap:
+        early: amber
+        on_time: green
+        late: red
+        unknown: grey
+      accessibility: >-
+        Colour must never be the sole carrier of this value; the status word is
+        always rendered alongside the colour.

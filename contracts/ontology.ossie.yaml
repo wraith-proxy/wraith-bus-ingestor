@@ -8,6 +8,7 @@
 # mapping.ossie.yaml binds every concept here to the datasets of metrics.ossie.yaml, and
 # contracts/ontology_check.py proves the chain down to the ODCS contract columns.
 # Nullability is not declared here: it is read from the contracts.
+# ontology.sidecar.yaml holds what Ossie cannot: function pointers and enum lists.
 ---
 version: 0.3.0.dev0
 name: wraith_bus_ingestor_ontology
@@ -43,6 +44,24 @@ ontology:
   description: >-
     Unix epoch milliseconds, as the SIRI feed publishes times and as QuestDB stores
     them. Unit: milliseconds.
+- concept: DelaySeconds
+  type: ValueType
+  extends: [Integer]
+  description: 'Signed lateness. Positive is late, negative is early. Unit: seconds.'
+- concept: DelaySource
+  type: ValueType
+  extends: [String]
+  description: How a delay was measured.
+  requires: ["DelaySource IN ('progress_distance', 'progress_stops')"]
+- concept: RagStatus
+  type: ValueType
+  extends: [String]
+  description: >-
+    Punctuality classification on the UK PTI convention: on time from one
+    minute early to five minutes late. 'unknown' is a first-class value and is
+    used wherever the data does not support an honest answer -- it is not an
+    error state.
+  requires: ["RagStatus IN ('early', 'on_time', 'late', 'unknown')"]
 - concept: Operator
   type: EntityType
   description: A bus company, identified by its National Operator Code.
@@ -121,3 +140,39 @@ ontology:
     - concept: String
     multiplicity: ManyToOne
     verbalizes: ['{Vehicle} carries journey reference {String}']
+  # Computed per request by the sidecar's functions: stored nowhere, so never mapped.
+  - name: delaySeconds
+    description: Null whenever no honest reading is possible, which is roughly a third of the fleet.
+    roles:
+    - concept: DelaySeconds
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} is running late by {DelaySeconds}']
+  - name: delaySource
+    description: >-
+      Provenance, surfaced to the end user. Never the ETA regression --
+      that model is ~7 minutes biased late and is not permitted to colour
+      the map.
+    roles:
+    - concept: DelaySource
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} delay was measured by {DelaySource}']
+  - name: ragStatus
+    description: The vehicle's punctuality classification.
+    roles:
+    - concept: RagStatus
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} has punctuality status {RagStatus}']
+  - name: predictedArrival
+    description: When the vehicle is predicted to arrive at its destination stop.
+    roles:
+    - concept: DateTime
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} is predicted to arrive at {DateTime}']
+  - name: remainingKm
+    description: >-
+      Straight-line distance to the destination stop, scaled by the 1.30 detour
+      factor to match how the model was fitted.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Vehicle} has {Float} kilometres remaining']
