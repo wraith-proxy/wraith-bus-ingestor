@@ -40,6 +40,15 @@ _BUILT_IN_HOLDS = {
     "Date": {"date", "timestamp"},
 }
 
+# The SQL types a mapping may CAST to, and the built-ins each one's family fits.
+_CAST_FITS = {
+    **dict.fromkeys(("DOUBLE", "DOUBLE PRECISION", "FLOAT", "DECIMAL"), {"Float"}),
+    **dict.fromkeys(("INTEGER", "BIGINT"), {"Integer"}),
+    **dict.fromkeys(("VARCHAR", "TEXT"), {"String"}),
+    "BOOLEAN": {"Boolean"},
+    **dict.fromkeys(("DATE", "TIMESTAMP", "TIMESTAMP WITH TIME ZONE"), {"Date", "DateTime"}),
+}
+
 # The only two `requires` forms accepted on a value type (Ossie does not parse the text).
 _IN_RE = re.compile(r"(\w+) IN \(\s*('[^']*'(?:\s*,\s*'[^']*')*)\s*\)")
 _REGEXP_LIKE_RE = re.compile(r"REGEXP_LIKE\((\w+), '([^']*)'\)")
@@ -49,7 +58,7 @@ _REGEXP_LIKE_RE = re.compile(r"REGEXP_LIKE\((\w+), '([^']*)'\)")
 _TYPE = r"[A-Za-z]\w*(?:\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\)|\s+[A-Za-z]\w*)*"
 _EXPRESSION_RE = re.compile(
     r"\s*(?P<cast>CAST\s*\(\s*)?(?P<dataset>[A-Za-z_]\w*)\.(?P<field>[A-Za-z_]\w*)"
-    rf"(?(cast)\s+AS\s+{_TYPE}\s*\))\s*",
+    rf"(?(cast)\s+AS\s+(?P<to>{_TYPE})\s*\))\s*",
     re.IGNORECASE,
 )
 _DOTTED_PATH_RE = re.compile(r"\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
@@ -59,7 +68,7 @@ _POINTER_RE = re.compile(r"(?P<file>[^:]+)::(?P<symbol>[A-Za-z_]\w*)")
 
 
 # One value type bound to one dataset field by the mapping;
-# ref is "Concept.relationship[.identifierPart...]".
+# ref is "Concept.relationship[.identifierPart...]"; cast is the CAST target type or None.
 _Leaf = namedtuple("_Leaf", "ref value_type dataset field cast")
 # What a dataset field resolves to: spot (alias, object, column) and prop (the contract
 # property), or broken (why it resolves to neither).
@@ -396,7 +405,7 @@ def _constraint(value_type, text):
 
 
 def _check_derivations(binder, res):
-    """Every dotted path `Concept.relationship[...]` in a derived_by text must resolve."""
+    """Every dotted path in a derived_by text must be `Concept.relationship[...]` and resolve."""
     for name, concept in binder.concepts.items():
         owners = [(name, concept)] + [
             (f"{name}.{r['name']}", r) for r in concept.get("relationships", [])
@@ -406,6 +415,11 @@ def _check_derivations(binder, res):
                 for path in _DOTTED_PATH_RE.findall(re.sub(r"'[^']*'", "''", text)):
                     head, *steps = path.split(".")
                     if head not in binder.concepts:
+                        res.fail(
+                            ref,
+                            f"derived_by path {path!r} does not resolve: "
+                            f"there is no concept {head!r}",
+                        )
                         continue
                     for step in steps:
                         relation = binder.relationship(head, step)
@@ -424,12 +438,14 @@ def _check_complete(binder, mapped, computed, res):
     with_objects = {e["concept"] for e in mapped["concept_mappings"] if e.get("object_mappings")}
     for name, concept in binder.concepts.items():
         if concept["type"] == "EntityType":
+            _check_described(concept, name, res)
             if not concept.get("identify_by"):
                 res.fail(name, "completeness: entity has no identify_by")
             if name not in with_objects:
                 res.fail(name, "completeness: entity has no object_mappings")
         for relation in concept.get("relationships", []):
             ref = f"{name}.{relation['name']}"
+            _check_described(relation, ref, res)
             if not (
                 (name, relation["name"]) in binder.mapped
                 or relation.get("derived_by")
@@ -442,6 +458,12 @@ def _check_complete(binder, mapped, computed, res):
                 )
 
 
+def _check_described(node, ref, res):
+    """The map is read by agents: a name alone does not say what a thing means."""
+    if not str(node.get("description") or "").strip():
+        res.fail(ref, "completeness: no description")
+
+
 def _optional(prop):
     return not (prop.get("required") or prop.get("primaryKey"))
 
@@ -452,7 +474,18 @@ def _check_columns(binder, res):
         prop = binder.column(leaf).prop
         built_in = binder.built_in(leaf.value_type)
         holds, logical = _BUILT_IN_HOLDS.get(built_in), prop.get("logicalType")
-        if holds and logical and logical not in holds and not leaf.cast:
+        if leaf.cast:
+            # sizes do not change the family: DECIMAL(10, 2) is DECIMAL
+            target = " ".join(re.sub(r"\([^)]*\)", " ", leaf.cast).upper().split())
+            fits = _CAST_FITS.get(target)
+            if fits is None:
+                res.fail(leaf.ref, f"cast: {leaf.cast!r} is not a known SQL type")
+            elif holds and built_in not in fits:
+                res.fail(
+                    leaf.ref,
+                    f"cast: {leaf.cast!r} does not fit {leaf.value_type} ({built_in})",
+                )
+        elif holds and logical and logical not in holds:
             res.fail(
                 leaf.ref,
                 f"type fit: {leaf.value_type} ({built_in}) over contract logicalType "
@@ -734,6 +767,10 @@ class _Binder:
     def column(self, leaf):
         return self.columns[leaf.dataset][leaf.field]
 
+    def spots(self, leaves):
+        # {(identifier part, contract column)}: what an object is made of, whatever the dataset
+        return {(leaf.ref, self.column(leaf).spot) for leaf in leaves}
+
     def concept_mapping(self, entry):
         concept = entry["concept"]
         if concept not in self.concepts:
@@ -752,7 +789,7 @@ class _Binder:
             self.link_mapping(concept, link)
 
     def link_mapping(self, concept, link):
-        start = len(self.leaves)
+        start, failed_before = len(self.leaves), len(self.res.failures)
         if "relationship" in link:  # only a unary one is populated by the objects alone
             relation = self.relationship(concept, link["relationship"])
             if relation and relation.get("roles"):
@@ -764,6 +801,8 @@ class _Binder:
                 self.declared(concept, link["relationship"])
         self.bind(concept, link["object_mapping"], concept)
         subject = {leaf.field for leaf in self.leaves[start:]}
+        if len(self.res.failures) == failed_before:
+            self.same_object(concept, self.leaves[start:])
         for child in link.get("children", []):
             relation, target = self.link(concept, child, [])
             if (
@@ -780,6 +819,17 @@ class _Binder:
                     f"{relation['roles'][0]['concept']}",
                 )
         self.one_dataset(concept, "a link mapping", start)
+
+    def same_object(self, concept, leaves):
+        # a link's subject must be made of the columns that form the concept's objects
+        found = self.spots(leaves)
+        if all(self.spots(mapping) != found for mapping in self.identifiers.get(concept, [])):
+            read = sorted(f"{ref} from {'.'.join(spot)}" for ref, spot in found)
+            self.res.fail(
+                concept,
+                "mapping step: link subject reads other contract columns than any object "
+                f"mapping of {concept}: {read}",
+            )
 
     def one_dataset(self, concept, what, start):
         datasets = sorted({leaf.dataset for leaf in self.leaves[start:]})
@@ -887,4 +937,4 @@ class _Binder:
         elif column.broken:
             self.res.fail(ref, f"contract column step: {dataset}.{field}: {column.broken}")
         else:
-            self.leaves.append(_Leaf(ref, value_type, dataset, field, bool(match["cast"])))
+            self.leaves.append(_Leaf(ref, value_type, dataset, field, match["to"]))

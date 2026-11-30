@@ -20,8 +20,9 @@ ai_context:
   instructions: >-
     Operators mint their own vehicle references and journey codes, so the same code
     is reused by unrelated operators. Identify a Vehicle by its operator and busId
-    together, never by busId alone, and read a journey reference only together with
-    the operator.
+    together, never by busId alone. A journey reference is not unique even with the
+    operator: the same pair often matches workings on several lines, so match the line
+    too and check the origin and aimed departure.
     This ontology is read-only, so it has no action types, intentionally: nothing a
     user does through the map writes back to any object. The only writer in the
     system is the ingestor appending to bus_positions, which is a pipeline, not a
@@ -153,10 +154,10 @@ ontology:
   type: EntityType
   description: >-
     A physical bus currently reporting its position. Identified by
-    (operatorRef, busId), NOT busId: operators mint their own vehicle
+    (vehicleOperatedBy, busId), NOT busId: operators mint their own vehicle
     references, so one busId can be several unrelated buses (bus '154' is a
-    Hampshire, a Cornwall and a Luton vehicle at the same instant). operatorRef
-    is null only for data before 2026-09-12; treat that as its own stream.
+    Hampshire, a Cornwall and a Luton vehicle at the same instant). A row with
+    no operator (data before 2026-09-12) forms no Vehicle object.
     A derived view, not row grain (a bus_positions row is one ping, many per
     vehicle). The live tail only -- newest row per vehicle inside a five-minute
     ingest window, further filtered to those whose recorded_at is under
@@ -222,14 +223,16 @@ ontology:
       Known-weak link. The feed leaves a vehicle logged on to a completed
       journey while it starts the next one, so this can point at a working the
       bus finished an hour ago. Consumers sanity-check the aimed times before
-      trusting it. journeyRef repeats across operators and is unique only with
-      the operator, so the join must also match operatorRef on both sides.
+      trusting it. journeyRef is not unique even with the operator: the same pair
+      often matches workings on several lines. The join matches operator and line;
+      check the origin and aimed departure to pick the working.
     roles:
     - concept: Journey
     derived_by:
     - >-
       Vehicle.journeyRef == Journey.journeyRef AND
-      Vehicle.vehicleOperatedBy.operatorRef == Journey.operatorRef
+      Vehicle.vehicleOperatedBy.operatorRef == Journey.operatorRef AND
+      Vehicle.lineId == Journey.journeyOnLine.lineId
     verbalizes:
     - '{Vehicle} is currently working {Journey}'
     - '{Journey} is worked by {Vehicle}'
@@ -280,8 +283,9 @@ ontology:
   description: >-
     One working of a line by an operator, from an origin stop at an aimed
     departure time to a destination stop at an aimed arrival time. journeyRef
-    is an operator's own code ('0910', '22'), so it repeats across operators and
-    identifies a journey only together with operatorRef.
+    is an operator's own code ('0910', '22'): it repeats across operators and is
+    not unique even with the operator, so match the line too and check the origin
+    and aimed departure.
   identify_by: [operatorRef, journeyRef, journeyStartsAt, originAimedDeparture]
   relationships:
   - name: operatorRef

@@ -37,6 +37,7 @@ def rel(name, concept, multiplicity="ManyToOne"):
     """One binary relationship (a property or a link)."""
     return {
         "name": name,
+        "description": f"The {name}.",
         "roles": [{"concept": concept}],
         **({"multiplicity": multiplicity} if multiplicity else {}),
         "verbalizes": [f"{name} is {{{concept}}}"],
@@ -75,12 +76,14 @@ class Case:
                 {
                     "concept": "Owner",
                     "type": "EntityType",
+                    "description": "A owner.",
                     "identify_by": ["ownerRef"],
                     "relationships": [rel("ownerRef", "OwnerRef", "OneToOne")],
                 },
                 {
                     "concept": "Thing",
                     "type": "EntityType",
+                    "description": "A thing.",
                     "identify_by": ["ownedBy", "code"],
                     "relationships": [
                         rel("ownedBy", "Owner"),
@@ -839,7 +842,8 @@ def test_real_line_calls_at_declared_from_the_one_side_fails(tmp_path):
     }
     res = validate.Result()
     ontology_check.check(*files, SIDECAR, contracts, res)
-    assert len(res.failures) == 1, res.failures
+    assert len(res.failures) == 2, res.failures
+    assert_fails(res, "Line", "link subject", "gtfs_route_stops")
     assert_fails(res, "Line.lineCallsAt", "wrong side", "LineStop")
 
 
@@ -867,7 +871,8 @@ def test_binary_relationship_named_at_level_one_binds_nothing_and_fails(tmp_path
 
 def test_unary_relationship_mapped_at_level_one_passes(tmp_path):
     case = Case()
-    case.concept("Thing")["relationships"].append({"name": "isOld", "verbalizes": ["old"]})
+    unary = {"name": "isOld", "description": "Old.", "verbalizes": ["old"]}
+    case.concept("Thing")["relationships"].append(unary)
     case.thing["link_mappings"].append(
         {
             "relationship": "isOld",
@@ -1334,16 +1339,16 @@ def test_unmapped_field_with_a_bad_column_or_source_still_fails(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "to",
+    "base, to",
     [
-        "DOUBLE PRECISION",
-        "TIMESTAMP WITH TIME ZONE",
-        "TIMESTAMP(3) WITH TIME ZONE",
-        "DECIMAL(10, 2)",
+        ("Float", "DOUBLE PRECISION"),
+        ("DateTime", "TIMESTAMP WITH TIME ZONE"),
+        ("DateTime", "TIMESTAMP(3) WITH TIME ZONE"),
+        ("Float", "DECIMAL(10, 2)"),
     ],
 )
-def test_cast_to_multi_word_types_is_accepted(tmp_path, to):
-    assert typed("Float", "string", f"CAST(Thing.n AS {to})").run(tmp_path).failures == []
+def test_cast_to_multi_word_types_is_accepted(tmp_path, base, to):
+    assert typed(base, "string", f"CAST(Thing.n AS {to})").run(tmp_path).failures == []
 
 
 def test_narrowed_enum_is_compared_as_the_intersection_along_the_chain(tmp_path):
@@ -1351,3 +1356,293 @@ def test_narrowed_enum_is_compared_as_the_intersection_along_the_chain(tmp_path)
     case.value_type("Narrow", "Code", "Narrow IN ('a')")
     case.relationship("Thing", "code")["roles"] = [{"concept": "Narrow"}]
     assert case.run(tmp_path).failures == []
+
+
+# --- link subjects, casts, unknown heads, descriptions ---------------------------------------
+
+
+def test_link_subject_reading_other_columns_than_the_object_mapping_fails(tmp_path):
+    case = Case()
+    case.thing["link_mappings"][0]["object_mapping"] = {
+        "referent_mappings": refs(ownedBy=refs(ownerRef="Thing.ownerRef"), code="Thing.n")
+    }
+    assert_fails(case.run(tmp_path), "Thing", "link subject", "c.tbl.n")
+
+
+def test_link_subject_with_swapped_identifier_columns_fails(tmp_path):
+    case = Case()
+    case.thing["link_mappings"][0]["object_mapping"] = {
+        "referent_mappings": refs(ownedBy=refs(ownerRef="Thing.code"), code="Thing.ownerRef")
+    }
+    assert_fails(case.run(tmp_path), "Thing", "link subject")
+
+
+def test_link_subject_reading_the_same_columns_through_another_dataset_passes(tmp_path):
+    case = Case()
+    case.model["datasets"].append(dataset("Join", ownerRef="owner", code="code", n="n"))
+    link = case.thing["link_mappings"][0]
+    link.update(yaml.safe_load(yaml.safe_dump(link).replace("Thing.", "Join.")))
+    assert case.run(tmp_path).failures == []
+
+
+@pytest.mark.parametrize(
+    "base, to",
+    [
+        ("Float", "BANANA"),
+        ("Float", "VARCHAR"),
+        ("Float", "DOUBLE BANANA"),
+        ("Integer", "DOUBLE"),
+        ("String", "BIGINT"),
+        ("Boolean", "TEXT"),
+        ("Date", "BOOLEAN"),
+        ("Any", "BANANA"),
+    ],
+)
+def test_cast_to_an_unknown_or_ill_fitting_type_fails(tmp_path, base, to):
+    res = typed(base, "string", f"CAST(Thing.n AS {to})").run(tmp_path)
+    assert_fails(res, "Thing.n", "cast", to)
+
+
+@pytest.mark.parametrize(
+    "base, to",
+    [
+        ("Float", "double"),
+        ("Float", "FLOAT"),
+        ("Integer", "INTEGER"),
+        ("Integer", "BIGINT"),
+        ("String", "VARCHAR(10)"),
+        ("String", "TEXT"),
+        ("Boolean", "BOOLEAN"),
+        ("Date", "DATE"),
+        ("DateTime", "TIMESTAMP WITH TIME ZONE"),
+    ],
+)
+def test_cast_to_a_fitting_type_passes(tmp_path, base, to):
+    assert typed(base, "string", f"CAST(Thing.n AS {to})").run(tmp_path).failures == []
+
+
+def test_derived_by_path_with_an_unknown_head_fails(tmp_path):
+    for text in ("Thign.code == 1", "Thing.code == Ownr.ownerRef"):
+        assert_fails(derived(text).run(tmp_path), "Thing.m", "derived_by", "no concept")
+
+
+@pytest.mark.parametrize("blank", [None, "", "  "])
+def test_entity_and_relationship_need_a_description(tmp_path, blank):
+    case = Case()
+    for node in (case.concept("Thing"), case.relationship("Thing", "n")):
+        node["description"] = blank
+        if blank is None:
+            del node["description"]
+    res = case.run(tmp_path)
+    assert_fails(res, "Thing:", "description")
+    assert_fails(res, "Thing.n", "description")
+
+
+# --- the real files, pinned -----------------------------------------------------------------
+
+
+def real(name):
+    return yaml.safe_load((CONTRACTS_DIR / name).read_text())
+
+
+def real_concepts():
+    return {c["concept"]: c for c in real("ontology.ossie.yaml")["ontology"]}
+
+
+def test_real_vehicle_working_matches_operator_and_line_and_says_it_is_ambiguous():
+    concepts = real_concepts()
+    working = next(
+        r for r in concepts["Vehicle"]["relationships"] if r["name"] == "vehicleWorking"
+    )
+    assert working["derived_by"] == [
+        "Vehicle.journeyRef == Journey.journeyRef AND "
+        "Vehicle.vehicleOperatedBy.operatorRef == Journey.operatorRef AND "
+        "Vehicle.lineId == Journey.journeyOnLine.lineId"
+    ]
+    for text in (
+        working["description"],
+        concepts["Journey"]["description"],
+        real("ontology.ossie.yaml")["ai_context"]["instructions"],
+    ):
+        text = " ".join(text.split())
+        for needle in ("not unique even with the operator", "line", "origin", "aimed departure"):
+            assert needle in text, (needle, text)
+
+
+def test_real_descriptions_use_only_names_that_exist():
+    vehicle = " ".join(real_concepts()["Vehicle"]["description"].split())
+    assert "(vehicleOperatedBy, busId)" in vehicle
+    assert "no operator (data before 2026-09-12) forms no Vehicle object" in vehicle
+    assert "operatorRef" not in vehicle and "own stream" not in vehicle
+    geometry = real("ontology.sidecar.yaml")["functions"]["routeGeometry"]["description"]
+    assert "LineStop.lineStopOnLine" in geometry and "lineCallsAt" not in geometry
+
+
+def test_real_reversed_links_read_from_their_declaring_side():
+    display = real("ontology.sidecar.yaml")["display_unread"]
+    assert display["TravelTimeModel.travelTimeModelForLine"]["displayName"] == "models"
+    assert display["PunctualityProfile.punctualityProfileForLine"]["displayName"] == "profiles"
+
+
+def _expressions(node):
+    """Every expression of an object or referent mapping node, however deeply nested."""
+    if "expression" in node:
+        yield node["expression"]
+    for referent in node.get("referent_mappings", []):
+        yield from _expressions(referent)
+
+
+def test_real_mapping_binds_each_relationship_to_exactly_these_expressions():
+    found = {}
+
+    def bind(concept, name, node):
+        found.setdefault(f"{concept}.{name}", set()).update(_expressions(node))
+
+    def walk(concept, node):
+        bind(concept, node["relationship"], node["object_mapping"])
+        for child in node.get("children", []):
+            walk(concept, child)
+
+    for entry in real("mapping.ossie.yaml")["concept_mappings"]:
+        concept, links = entry["concept"], entry.get("link_mappings", [])
+        for subject in entry["object_mappings"] + [link["object_mapping"] for link in links]:
+            for referent in subject["referent_mappings"]:
+                bind(concept, referent["relationship"], referent)
+        for link in links:
+            for child in link.get("children", []):
+                walk(concept, child)
+    assert {ref: " | ".join(sorted(e)) for ref, e in found.items()} == {
+        f"{concept}.{name}": expression
+        for concept, table in EXPRESSIONS.items()
+        for name, expression in table.items()
+    }
+
+
+def test_real_multiplicities():
+    assert {
+        f"{name}.{r['name']}": r.get("multiplicity")
+        for name, concept in real_concepts().items()
+        for r in concept.get("relationships", [])
+    } == {
+        f"{concept}.{name}": multiplicity
+        for multiplicity, concepts in MULTIPLICITIES.items()
+        for concept, names in concepts.items()
+        for name in names.split()
+    }
+
+
+# {concept: {relationship: the expressions the mapping binds it to}}
+EXPRESSIONS = {
+    "Operator": {
+        "operatorRef": "Operator.operatorRef",
+    },
+    "Vehicle": {
+        "busId": "Vehicle.busId",
+        "latitude": "Vehicle.latitude",
+        "longitude": "Vehicle.longitude",
+        "bearing": "Vehicle.bearing",
+        "recordedAt": "Vehicle.recordedAt",
+        "lineId": "Vehicle.lineId",
+        "journeyRef": "Vehicle.journeyRef",
+        "vehicleOperatedBy": "Vehicle.operatorRef",
+    },
+    "Journey": {
+        "operatorRef": "Journey.operatorRef",
+        "journeyRef": "Journey.journeyRef",
+        "originAimedDeparture": "Journey.originAimedDeparture",
+        "direction": "Journey.direction",
+        "destinationAimedArrival": "Journey.destinationAimedArrival",
+        "journeyStartsAt": "Journey.originRef",
+        "journeyOnLine": "Journey.lineId",
+        "journeyEndsAt": "Journey.destinationRef",
+    },
+    "Line": {
+        "lineId": "Line.lineId | LineLocality.lineId",
+        "lineServesLocality": "LineLocality.localityNorm",
+        "stopsInLocality": "LineLocality.stopCount",
+    },
+    "Stop": {
+        "atcoCode": "Stop.atcoCode",
+        "stopName": "Stop.stopName",
+        "localityName": "Stop.localityName",
+        "latitude": "CAST(Stop.latitude AS DOUBLE)",
+        "longitude": "CAST(Stop.longitude AS DOUBLE)",
+    },
+    "LineStop": {
+        "operatorRef": "LineStop.operatorRef",
+        "direction": "LineStop.direction",
+        "patternId": "LineStop.patternId",
+        "sequence": "LineStop.sequence",
+        "scheduledSecondsFromOrigin": "LineStop.scheduledSecondsFromOrigin",
+        "lineStopOnLine": "LineStop.lineId",
+        "lineStopIsStop": "LineStop.atcoCode",
+    },
+    "Locality": {
+        "localityNorm": "Locality.localityNorm",
+        "localityName": "Locality.localityName",
+        "latitude": "Locality.latitude",
+        "longitude": "Locality.longitude",
+        "stopCount": "Locality.stopCount",
+    },
+    "TravelTimeModel": {
+        "operatorRef": "TravelTimeModel.operatorRef",
+        "direction": "TravelTimeModel.direction",
+        "dayType": "TravelTimeModel.dayType",
+        "hourBand": "TravelTimeModel.hourBand",
+        "slopeSecondsPerKm": "TravelTimeModel.slopeSecondsPerKm",
+        "interceptSeconds": "TravelTimeModel.interceptSeconds",
+        "rSquared": "TravelTimeModel.rSquared",
+        "observations": "TravelTimeModel.observations",
+        "meanSpeedKmh": "TravelTimeModel.meanSpeedKmh",
+        "travelTimeModelForLine": "TravelTimeModel.lineId",
+    },
+    "PunctualityProfile": {
+        "direction": "PunctualityProfile.direction",
+        "dayType": "PunctualityProfile.dayType",
+        "hourBand": "PunctualityProfile.hourBand",
+        "medianDelaySeconds": "PunctualityProfile.medianDelaySeconds",
+        "p90DelaySeconds": "PunctualityProfile.p90DelaySeconds",
+        "journeyCount": "PunctualityProfile.journeyCount",
+        "punctualityProfileForLine": "PunctualityProfile.lineId",
+    },
+}
+
+# {multiplicity: {concept: relationships}}; None is many-to-many, unary or never single-valued.
+MULTIPLICITIES = {
+    "OneToOne": {
+        "Operator": "operatorRef",
+        "Line": "lineId",
+        "Stop": "atcoCode",
+        "Locality": "localityNorm",
+    },
+    "ManyToOne": {
+        "Vehicle": (
+            "vehicleOperatedBy busId latitude longitude bearing recordedAt lineId "
+            "journeyRef delaySeconds delaySource ragStatus predictedArrival "
+            "remainingKm"
+        ),
+        "Journey": (
+            "operatorRef journeyRef journeyStartsAt originAimedDeparture direction "
+            "destinationAimedArrival journeyOnLine journeyEndsAt isCircular"
+        ),
+        "Line": "stopsInLocality",
+        "Stop": "stopName localityName latitude longitude",
+        "LineStop": (
+            "operatorRef lineStopOnLine direction patternId sequence lineStopIsStop "
+            "scheduledSecondsFromOrigin"
+        ),
+        "Locality": "localityName latitude longitude stopCount",
+        "TravelTimeModel": (
+            "operatorRef travelTimeModelForLine direction dayType hourBand "
+            "slopeSecondsPerKm interceptSeconds rSquared observations meanSpeedKmh"
+        ),
+        "PunctualityProfile": (
+            "punctualityProfileForLine direction dayType hourBand medianDelaySeconds "
+            "p90DelaySeconds journeyCount"
+        ),
+    },
+    None: {
+        "Vehicle": "vehicleWorking",
+        "Line": "lineServesLocality",
+    },
+}

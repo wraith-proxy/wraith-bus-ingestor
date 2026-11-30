@@ -32,10 +32,9 @@ functions:
     displayName: Route geometry
     implementation: backend/app.py::route
     description: >-
-      Traverses lineCallsAt in sequence order to produce the polyline the map
-      draws. Straight lines between consecutive stops, not the road geometry,
-      and subject to the merged-route caveat on ServiceNumber. (lineCallsAt is
-      declared as LineStop.lineStopOnLine.)
+      Traverses LineStop.lineStopOnLine in sequence order to produce the polyline
+      the map draws. Straight lines between consecutive stops, not the road
+      geometry, and subject to the merged-route caveat on ServiceNumber.
   searchLocalities:
     displayName: Search places
     implementation: backend/app.py::search
@@ -142,7 +141,7 @@ display_unread:
     status: active
     titleProperty: travelTimeModelForLine
   TravelTimeModel.travelTimeModelForLine:
-    displayName: modelled by
+    displayName: models
   PunctualityProfile:
     displayName: Punctuality profile
     pluralDisplayName: Punctuality profiles
@@ -150,7 +149,7 @@ display_unread:
     status: proposed
     titleProperty: punctualityProfileForLine
   PunctualityProfile.punctualityProfileForLine:
-    displayName: punctuality
+    displayName: profiles
   RagStatus:
     renderHints:
       colorMap:
