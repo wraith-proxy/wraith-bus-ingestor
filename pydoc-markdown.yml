@@ -15,11 +15,11 @@ loaders:
   # Ops
   - type: python
     search_path: [ops]
-    modules: [compile_metrics, cutover_compare, incident, publish_marts_state, ready_gate, salvage_legacy_archive, sla_check, sql_ratchet]
+    modules: [compile_metrics, cutover_compare, incident, publish_marts_state, ready_gate, salvage_legacy_archive, schema_gate, sla_check, sql_ratchet, stream_compare]
   # Contracts
   - type: python
     search_path: [contracts]
-    modules: [policy, validate]
+    modules: [avsc, policy, validate]
   # GTFS
   - type: python
     search_path: [gtfs]
@@ -31,7 +31,7 @@ loaders:
   # Ingestor
   - type: python
     search_path: [ingestor]
-    modules: [ingest]
+    modules: [consume, deadletter, ingest, positions, questdb_http, stream]
   # dbt scripts
   - type: python
     search_path: [dbt]
@@ -92,13 +92,19 @@ renderer:
         - 'ready_gate.*'
         - 'salvage_legacy_archive'
         - 'salvage_legacy_archive.*'
+        - 'schema_gate'
+        - 'schema_gate.*'
         - 'sla_check'
         - 'sla_check.*'
         - 'sql_ratchet'
         - 'sql_ratchet.*'
+        - 'stream_compare'
+        - 'stream_compare.*'
     - title: Contracts
       name: contracts
       contents:
+        - 'avsc'
+        - 'avsc.*'
         - 'policy'
         - 'policy.*'
         - 'validate'
@@ -118,8 +124,18 @@ renderer:
     - title: Ingestor
       name: ingestor
       contents:
+        - 'consume'
+        - 'consume.*'
+        - 'deadletter'
+        - 'deadletter.*'
         - 'ingest'
         - 'ingest.*'
+        - 'positions'
+        - 'positions.*'
+        - 'questdb_http'
+        - 'questdb_http.*'
+        - 'stream'
+        - 'stream.*'
     - title: dbt scripts
       name: dbt
       contents:

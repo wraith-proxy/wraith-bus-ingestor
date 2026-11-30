@@ -948,3 +948,95 @@ compose ps`.**
 The one-off weekend switch to the contract-first project, `ops/cutover.sh`, with its
 rollback and the limit on it (lossless only within `EXTRACT_DAYS=4`), is in
 [the cutover runbook](runbook-cutover.md).
+
+## Streaming side channel
+
+A single-node Redpanda (`redpanda` in `docker-compose.yml`, container `ghost-redpanda`)
+carries Position reports alongside the direct write to `bus_positions`, which stays the
+system of record ([ADR-0012](adr/0012-streaming-side-channel-on-redpanda.md)). One core,
+`--memory=1G` inside a 1300m cap, data in the `redpanda_data` named volume.
+
+| What | ghost-net | Host (loopback only) |
+| --- | --- | --- |
+| Kafka API | `redpanda:9092` | `127.0.0.1:19092` |
+| Schema registry | `http://redpanda:8081` | `http://127.0.0.1:18081` |
+| Admin API, metrics | `redpanda:9644` | `127.0.0.1:19644` |
+
+Set it up, or check it, after the container is up (idempotent, no sudo; log under
+`ops/logs/stream-setup-<UTC>/`):
+
+```bash
+ops/stream_setup.sh --check   # preflight, changes nothing
+ops/stream_setup.sh           # topics bus-positions + bus-positions-dlq, then the gate
+```
+
+The **register gate**, `ops/schema_gate.py`, is the only way a schema reaches the subject
+`bus-positions-value`: the producer never auto-registers. It refuses a schema that has
+drifted from its contract (exit 2), sets the subject to BACKWARD, refuses a schema the
+registry finds incompatible (exit 1, nothing registered), then registers. After a contract
+change: `python3 contracts/avsc.py run`, commit, then `python3 ops/schema_gate.py`
+(`--check-only` to check without writing anything to the registry: it also refuses a
+subject that is not BACKWARD yet, which is what `ops/stream_setup.sh --check` runs).
+
+`rpk` from the host, through the container:
+
+```bash
+docker exec -it ghost-redpanda rpk cluster info
+docker exec -it ghost-redpanda rpk topic list
+docker exec -it ghost-redpanda rpk group describe bus-positions-shadow-sink
+docker exec -it ghost-redpanda rpk topic consume bus-positions -n 1
+```
+
+The **producer** is the ingestor itself (`ingestor/stream.py`): after each QuestDB post it
+queues the same rows as Avro records on `bus-positions`, keyed `operator:bus_id`, against
+the latest registered schema. It never blocks or raises; a failed publish is counted, logged
+as one line per poll, and dropped. A row that will not serialise because of its own values
+(no record time, say) becomes a produce-stage dead letter (below). Without `KAFKA_BOOTSTRAP`
+it is a no-op, so the ingestor runs unchanged without the broker.
+
+The **shadow sink** is the `stream-consumer` service (`ingestor/consume.py`, container
+`ghost-stream-consumer`, 256m), in consumer group `bus-positions-shadow-sink`. It creates
+`bus_positions_stream` by DDL before consuming (the live table's columns, WAL,
+`DEDUP UPSERT KEYS(timestamp, operator, bus_id)`, designated timestamp = the record time,
+`TTL 3 DAYS` because the archiver only moves `bus_positions`), then loops: poll up to 500
+records, decode through the registry, one ILP write, and commit only once QuestDB has
+accepted it. QuestDB or the registry away: the same batch is retried with backoff (1 s
+doubling to 30 s), nothing committed. A record that can never be processed becomes a
+dead letter and the consumer commits past it; anything else crashes it and the restart
+policy resumes at the last commit. Replays are harmless: dedup collapses them.
+
+**Dead letters** (`ingestor/deadletter.py`) are records the stream can never process, set
+aside with the reason, so one poison pill never jams the stream. Each goes to two places:
+the `bus-positions-dlq` topic (original key and value, Kafka Connect style
+`__connect.errors.*` headers: topic, partition, offset, exception class and message, plus
+`stage` and `reason`; 30 days, kept for a redrive) and a row in `stream_dead_letters`
+(`TTL 30 DAYS`), which feeds the "Stream dead letters" row on the Wraith Bus Platform
+dashboard and the `stream dead letters` alert (any in 15 minutes, to ntfy).
+
+| Stage | Reason | What happened |
+| --- | --- | --- |
+| produce | `serialise_failed` | The row does not fit the Avro schema; the DLQ value is the row as JSON. Best effort: never slows the ingestor. |
+| consume | `corrupt_bytes` | The value will not decode: bad framing, garbled Avro. |
+| consume | `unknown_schema_id` | The record names a schema id the registry never issued. |
+| consume | `sink_rejected` | QuestDB refused the record (HTTP 400); the rest of its batch is retried one by one and lands. |
+
+At the consume stage a dead letter is committed past only once the broker has confirmed it
+on the DLQ topic and QuestDB has its row; if either is away, the batch retries. Inspect:
+
+```bash
+docker exec -it ghost-redpanda rpk topic consume bus-positions-dlq -n 5 --format '%h %k\n'
+```
+
+**Shadow vs live.** The live table keeps one row per poll at receive time; the shadow one
+row per record time. So the comparison is per hour of record time, distinct
+`(operator, bus_id, recorded_at)` in `bus_positions` against rows in
+`bus_positions_stream`, over the last full hours ending 10 minutes ago. When the stream
+started inside that window, pass its start with `--since`: only hours starting at or after
+it are compared (the shadow's oldest record time is no guide, because republished stale
+buses carry record times from before the stream started):
+
+```bash
+python3 ops/stream_compare.py              # last 6 h, tolerance 0.5 %, exit 0/1
+python3 ops/stream_compare.py --since 2026-11-29T14:20   # UTC unless an offset is given
+python3 ops/stream_compare.py --hours 24 --tolerance 0.002
+```

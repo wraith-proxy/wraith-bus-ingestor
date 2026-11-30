@@ -2,7 +2,7 @@
 
 ## Services
 
-`docker-compose.yml` defines eight services, joining `ghost-net` as an
+`docker-compose.yml` defines eleven services, joining `ghost-net` as an
 **external** network owned by `ghost-site`'s own compose file:
 
 | Service | Image / build | Role |
@@ -15,9 +15,14 @@
 | `tiles` | `ghcr.io/maplibre/martin` | Serves PMTiles basemap tiles to the bus map in `ghost-site` |
 | `grafana` | `grafana/grafana:11.6.16` | Dashboards over QuestDB, plus the alert rules that fire into `ntfy` |
 | `ntfy` | `binwiederhier/ntfy` | Push delivery for those alerts, to the ntfy app on the phone |
+| `redpanda` | `redpandadata/redpanda:v26.2.7` | Streaming side channel (ADR-0012): Kafka API and schema registry |
+| `stream-consumer` | `./ingestor` | Sinks the stream into the `bus_positions_stream` shadow table |
+| `prometheus` | `prom/prometheus:v3.16.0` | The broker's metrics (consumer lag, records in and out) for Grafana |
 
 None of these publish a host port except `db` and `tiles` (configurable in
-`.env`, matching the ports `ghost-site`'s `web` proxies through). `api`,
+`.env`, matching the ports `ghost-site`'s `web` proxies through) and
+`redpanda` (fixed loopback-only ports, for `ops/stream_setup.sh` and the
+tests). `api`,
 `osrm`, `archiver`, `ingestor`, `grafana` and `ntfy` are reachable only from
 inside `ghost-net`.
 
@@ -126,6 +131,24 @@ Alert delivery runs the other way down the same network: Grafana's webhook
 contact point POSTs server-side to `http://ntfy:80/<topic>`, so the topic
 name — which is the only credential `ntfy` has — never reaches a browser.
 The only other thing that knows it is the phone subscribed to it.
+
+### Stream lag comes from the broker, through Prometheus
+
+The one dashboard that does not read QuestDB is "Wraith Bus Stream"
+(`ops/grafana/provisioning/dashboards/wraith-stream.json`). Consumer lag has
+to be measured by the broker, not by the consumer: a consumer that is down
+cannot report that it is behind. Redpanda computes it itself once
+`ops/stream_setup.sh` adds `consumer_lag` to `enable_consumer_group_metrics`
+(research #86), and serves it with per-topic record counters on
+`/public_metrics` on its admin port. `prometheus` scrapes that every 60 s
+(`ops/prometheus/prometheus.yml`, the same pace as the broker's lag
+collection interval), keeps 8 days, and Grafana reads it as the
+`prometheus` datasource beside the default QuestDB one. No exporter sidecar
+(kminion, kafka-lag-exporter) is needed. The panels' metric names are
+checked in CI against `ops/prometheus/public_metrics_names.txt`, captured
+from a real broker, so a misspelt metric fails a test instead of drawing an
+empty panel; recapture it after a broker upgrade. There is no lag alert yet:
+its threshold waits for a week of baseline.
 
 ## This repo owns its own data volumes
 

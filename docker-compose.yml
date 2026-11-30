@@ -154,10 +154,38 @@ services:
     environment:
       - BODS_API_KEY=${BODS_API_KEY}
       - QUESTDB_URL=${QUESTDB_URL}
+      # The streaming side channel (ADR-0012). Deliberately no depends_on redpanda: the
+      # ingestor must start, and keep writing bus_positions, without the broker; publishing
+      # never blocks the QuestDB write, and an absent broker only costs the stream.
+      - KAFKA_BOOTSTRAP=redpanda:9092
+      - SCHEMA_REGISTRY_URL=http://redpanda:8081
     networks:
       - ghost-net
     depends_on:
       - db
+
+  # The stream's shadow sink (ADR-0012): consumes bus-positions in its own consumer group and
+  # writes bus_positions_stream, committing only after QuestDB has the batch. Same image as
+  # the ingestor, a different entry point.
+  stream-consumer:
+    build:
+      context: .
+      dockerfile: ingestor/Dockerfile
+    container_name: ${STREAM_CONSUMER_CONTAINER}
+    restart: unless-stopped
+    # One 500-record batch in flight plus librdkafka's fetch buffers; small by design.
+    mem_limit: 256m
+    memswap_limit: 256m
+    command: ["uv", "run", "--no-sync", "python", "-u", "consume.py"]
+    environment:
+      - KAFKA_BOOTSTRAP=redpanda:9092
+      - SCHEMA_REGISTRY_URL=http://redpanda:8081
+      - QUESTDB_URL=${QUESTDB_URL}
+    networks:
+      - ghost-net
+    depends_on:
+      - db
+      - redpanda
 
   # Reads QuestDB over the Postgres wire protocol on 8812 (already published by
   # the db service), so a dashboard panel is a direct query against the live
@@ -219,9 +247,107 @@ services:
     networks:
       - ghost-net
 
+  # Streaming side channel (ADR-0012): a single-node Redpanda, Kafka API plus its built-in
+  # schema registry, so the stream needs no JVMs on this shared box. Additive only: the
+  # ingestor's direct write to bus_positions stays the system of record. Topics and the
+  # value schema are set up by ops/stream_setup.sh, never auto-created by a client.
+  redpanda:
+    # Pinned: a broker upgrade is a deliberate step, not something a pull does. Same
+    # weekly-patched pattern as tiles/osrm; the image is Debian and runs as uid 101.
+    image: redpanda-patched:v26.2.7
+    build:
+      context: ../_patch
+      dockerfile: apt.Dockerfile
+      args:
+        BASE: docker.redpanda.com/redpandadata/redpanda:v26.2.7
+        RUN_USER: redpanda
+    container_name: ${REDPANDA_CONTAINER}
+    restart: unless-stopped
+    # One core and ~1 GB, research #87. --memory is Seastar's own allocation, not the whole
+    # RSS, so the container cap sits ~300 MB above it; swap equal to the cap so a leak
+    # OOM-kills this container instead of thrashing the host (same rule as everything here).
+    cpus: 1
+    mem_limit: 1300m
+    memswap_limit: 1300m
+    command:
+      - redpanda
+      - start
+      # dev-container: no fsync, no tuners, overprovisioned (no core pinning or busy
+      # polling on a box it shares). Losing the last writes on a host crash is acceptable:
+      # the stream is a side channel and can be replayed from the ingestor.
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      - --reserve-memory=0M
+      - --default-log-level=warn
+      # Two listeners: containers on ghost-net use redpanda:9092; the host (and the CI job,
+      # which runs on the host network, #89) uses the loopback port published below.
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://127.0.0.1:19092
+      - --schema-registry-addr=internal://0.0.0.0:8081,external://0.0.0.0:18081
+      - --rpc-addr=redpanda:33145
+      - --advertise-rpc-addr=redpanda:33145
+      # The admin API (metrics, `rpk cluster health`) already listens on 0.0.0.0:9644 by
+      # default. No HTTP proxy port: nothing here speaks Kafka over REST.
+    # Loopback only. 18081/19092/19644 rather than the defaults: 8081 is already taken on
+    # the host, and the remap matches Redpanda's own compose examples.
+    ports:
+      - "127.0.0.1:19092:19092"
+      - "127.0.0.1:18081:18081"
+      - "127.0.0.1:19644:9644"
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    healthcheck:
+      # Exits 0 only once the cluster reports healthy; non-zero while the admin API is down.
+      test: ["CMD", "rpk", "cluster", "health", "--exit-when-healthy"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    networks:
+      - ghost-net
+
+  # The broker's own metrics for the streaming side channel (ADR-0012): consumer lag as
+  # Redpanda measures it, so lag still shows while the consumer is down, plus records in and
+  # out per topic. Scrape config: ops/prometheus/prometheus.yml; Grafana reads it as the
+  # `prometheus` datasource (dashboard "Wraith Bus Stream"). No host port: only Grafana
+  # queries it, over ghost-net, same as api and osrm. Prometheus has no auth of its own.
+  prometheus:
+    # Pinned: a Prometheus upgrade can change the TSDB format under the volume. The official
+    # image is busybox-based (no apt), so it does not follow the ../_patch pattern; like
+    # grafana and ntfy it is patched by bumping this tag.
+    image: prom/prometheus:v3.16.0
+    container_name: ${PROMETHEUS_CONTAINER}
+    restart: unless-stopped
+    # One scrape target of a few hundred series: tens of MB in practice. Swap equal to the
+    # cap so a runaway OOM-kills this container instead of thrashing the host.
+    mem_limit: 256m
+    memswap_limit: 256m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # About the same window as the hot QuestDB data, and a hard size cap as a backstop.
+      - --storage.tsdb.retention.time=8d
+      - --storage.tsdb.retention.size=1GB
+    volumes:
+      - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - ghost-net
+
 networks:
   # Owned by ghost-site's own compose file (name: ghost-net, driver: bridge).
   # ghost-site must be brought up first on a cold boot so this network
   # already exists -- compose can't express depends_on across projects.
   ghost-net:
     external: true
+
+volumes:
+  # A NAMED volume, although .env.example warns against named volumes for QuestDB and
+  # Grafana. That warning is about a service silently starting against an empty volume while
+  # its real data sits elsewhere on disk. Redpanda's data is a replayable side channel, so an
+  # empty start costs nothing; and Docker's volume store is on the SSD and copies the image's
+  # uid 101 ownership into a new volume, so no sudo chown is needed before the first `up`.
+  redpanda_data:
+  # Same reasoning: eight days of broker metrics, cheap to lose, and the image's uid 65534
+  # ownership is copied into a new named volume, so no chown before the first `up`.
+  prometheus_data:

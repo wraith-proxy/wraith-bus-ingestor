@@ -674,6 +674,104 @@ Salvage the given days, or every old-layout day when none are given.
 
 - `days` - Day names (YYYY-MM-DD) to salvage; empty or None means all.
 
+<a id="schema_gate"></a>
+
+## schema\_gate
+
+The manual register gate: the only way a schema reaches the stream's registry subject.
+
+The producer never auto-registers (ADR-0012), so a schema change goes live only through
+here, in this order:
+
+1. the schema file must still match the contract it is generated from
+   (`contracts/avsc.py check`); a drifted file is refused before any registry call;
+2. the subject is set to BACKWARD, so a consumer on the new schema can read every
+   record already on the topic; `--check-only` writes nothing, so it instead reads the
+   subject's level and refuses one that is not BACKWARD (a registering run sets it);
+3. when the subject already has versions, the registry checks the new schema against
+   the latest one; an incompatible schema is refused and nothing is registered;
+4. unless `--check-only`, the schema is registered (an identical one is a no-op that
+   returns the existing version).
+
+    python3 ops/schema_gate.py                # check, then register
+    python3 ops/schema_gate.py --check-only   # check, write nothing to the registry
+
+Exit codes: 0 compatible (and registered), 1 incompatible (or, with --check-only, the
+subject not BACKWARD), 2 schema drifted from its contract, 3 registry unreachable or
+erroring.
+
+<a id="schema_gate.GateResult"></a>
+
+### GateResult
+
+```python
+@dataclass
+class GateResult()
+```
+
+What the gate decided for one schema.
+
+**Attributes**:
+
+- `compatible` - True when the registry accepts the schema under BACKWARD (always
+  True for a subject's first version).
+- `registered_version` - The subject version now holding the schema, or None when
+  nothing was registered (incompatible, or a check-only run).
+- `messages` - Human-readable lines: the registry's reasons on a refusal, the
+  schema id and version on a registration.
+
+<a id="schema_gate.gate"></a>
+
+### gate
+
+```python
+def gate(registry_url, subject, schema_str, *, register=True)
+```
+
+Set BACKWARD on a subject, check a schema against it, and register it.
+
+Checks only compatibility; the contract-drift check belongs to the schema file and
+runs in main() before this is ever called.
+
+**Arguments**:
+
+- `registry_url` - Base URL of the schema registry.
+- `subject` - Registry subject, e.g. "bus-positions-value".
+- `schema_str` - The Avro schema as JSON text.
+- `register` - False to check only: nothing is written to the registry, and a subject
+  whose own level is not BACKWARD is refused instead of set.
+  
+
+**Returns**:
+
+  The gate's decision. Nothing is registered when it is incompatible.
+  
+
+**Raises**:
+
+- `requests.RequestException` - The registry is unreachable or answers with an error
+  other than "no such subject".
+
+<a id="schema_gate.main"></a>
+
+### main
+
+```python
+def main(argv)
+```
+
+Command-line entry point: drift check, then gate().
+
+**Arguments**:
+
+- `argv` - Command-line arguments, without the program name.
+  
+
+**Returns**:
+
+  Process exit code: 0 compatible, 1 incompatible (or, check-only, the subject not
+  BACKWARD), 2 drifted from the contract, 3 registry unreachable or erroring.
+
 <a id="sla_check"></a>
 
 ## sla\_check
@@ -1027,4 +1125,203 @@ Check the SQL line counts against the baseline, or rewrite it with --update.
 **Returns**:
 
   0 on success, 1 when the counts differ from the baseline.
+
+<a id="stream_compare"></a>
+
+## stream\_compare
+
+Compare the stream's shadow table with the live table, per hour of record time.
+
+    python3 ops/stream_compare.py [--since ISO8601] [--hours 6] [--tolerance 0.005] [--questdb URL]
+
+The two tables count differently, so the comparison is on what both can agree on. The
+shadow's designated timestamp is the record time (SIRI RecordedAtTime), and a record the
+feed repeats across polls collapses to one row there (dedup on timestamp, operator, bus_id).
+The live table stamps each row with its receive time and keeps one row per poll. So per
+hour of record time: live = distinct (operator, bus_id, recorded_at) in bus_positions,
+shadow = rows in bus_positions_stream. The window is the last full hours ending 10 minutes
+ago (late records have arrived).
+
+When the stream started inside the window, pass its start as --since: only hours that start
+at or after it are compared, so a partial first hour never counts. The start cannot be
+inferred from the shadow's oldest record time (min(timestamp)): the feed keeps republishing
+stale buses, whose record times predate the stream by hours or days, so that minimum lies
+well before the real start and the partial hours after it would be compared and fail.
+
+Exit 0 when every compared hour is within the tolerance (default 0.5 %), 1 otherwise (and
+when there is no hour to compare yet), 2 when QuestDB cannot be queried. Read-only: this
+module only runs SELECTs.
+
+Environment:
+    QUESTDB_HTTP: QuestDB HTTP base URL (default http://localhost:9001, the host port).
+
+<a id="stream_compare.HourResult"></a>
+
+### HourResult
+
+```python
+@dataclass(frozen=True)
+class HourResult()
+```
+
+One compared hour.
+
+**Attributes**:
+
+- `hour` - Start of the hour of record time (UTC).
+- `live` - Distinct Position reports in the live table.
+- `shadow` - Rows in the shadow table.
+- `diff` - (shadow - live) / live; 0 when both are 0, infinite when only live is 0.
+- `ok` - Whether |diff| is within the tolerance.
+
+<a id="stream_compare.Comparison"></a>
+
+### Comparison
+
+```python
+@dataclass
+class Comparison()
+```
+
+The verdict over a window.
+
+**Attributes**:
+
+- `hours` - The compared hours, oldest first.
+- `tolerance` - The relative tolerance applied.
+- `ok` - True when at least one hour was compared and all are within tolerance.
+
+<a id="stream_compare.Comparison.ok"></a>
+
+#### ok
+
+```python
+@property
+def ok()
+```
+
+Whether there is evidence and all of it agrees.
+
+<a id="stream_compare.window"></a>
+
+### window
+
+```python
+def window(now, hours=6)
+```
+
+The last `hours` full hours of record time that have had time to settle.
+
+**Arguments**:
+
+- `now` - Current time (aware, UTC).
+- `hours` - Number of hours.
+  
+
+**Returns**:
+
+  (start, end) hour boundaries, end exclusive.
+
+<a id="stream_compare.parse_since"></a>
+
+### parse\_since
+
+```python
+def parse_since(text)
+```
+
+The stream's start, from ISO 8601 text; read as UTC when it carries no offset.
+
+**Arguments**:
+
+- `text` - E.g. "2026-11-29T09:30" or "2026-11-29T09:30:00+00:00".
+  
+
+**Returns**:
+
+  An aware datetime.
+
+<a id="stream_compare.compare"></a>
+
+### compare
+
+```python
+def compare(live, shadow, since=None, tolerance=TOLERANCE)
+```
+
+Compare per-hour counts, only for hours that start at or after `since`.
+
+**Arguments**:
+
+- `live` - Hour start -> distinct live Position reports.
+- `shadow` - Hour start -> shadow rows (an absent hour counts as 0).
+- `since` - When the stream started (aware), or None to compare every hour given.
+- `tolerance` - Largest allowed |shadow - live| / live.
+  
+
+**Returns**:
+
+  A Comparison.
+
+<a id="stream_compare.report"></a>
+
+### report
+
+```python
+def report(result)
+```
+
+Render a comparison as a table and a verdict line.
+
+**Arguments**:
+
+- `result` - A Comparison.
+  
+
+**Returns**:
+
+  The text to print.
+
+<a id="stream_compare.counts"></a>
+
+### counts
+
+```python
+def counts(questdb, start, end, shadow_table=SHADOW_TABLE)
+```
+
+Read the per-hour counts from QuestDB.
+
+One live query per hour, so QuestDB holds one hour's distinct set at a time.
+
+**Arguments**:
+
+- `questdb` - QuestDB HTTP base URL.
+- `start` - First hour (inclusive).
+- `end` - Last hour (exclusive).
+- `shadow_table` - Shadow table name.
+  
+
+**Returns**:
+
+  (live, shadow) as compare() takes them.
+
+<a id="stream_compare.main"></a>
+
+### main
+
+```python
+def main(argv=None)
+```
+
+Print the shadow-vs-live table for the window and return the verdict.
+
+**Arguments**:
+
+- `argv` - Command-line arguments (default sys.argv[1:]).
+  
+
+**Returns**:
+
+  0 when every compared hour is within tolerance, 1 otherwise, 2 on a query failure.
 

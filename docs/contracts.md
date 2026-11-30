@@ -53,6 +53,12 @@ gated before `dbt/build.sh` moves it into place.
   schema yml and singular tests and fails if a committed generated file differs.
   A difference in the version header alone passes. Never hand-edit a generated
   file; change the contract and regenerate.
+- **Avro schema drift gate** (`contracts/avsc.py`, CI step "Avro schema in sync"):
+  the stream's Avro schema, `contracts/bus-positions.avsc`, is generated from
+  `bus-positions.odcs.yaml` and committed. Optional properties become nullable
+  fields with a null default; `recorded_at` is required, and the sink-assigned
+  `timestamp` is left out. Regenerate with `python3 contracts/avsc.py run`;
+  `python3 contracts/avsc.py check` fails with a diff when the file has drifted.
 - **SLA checks** (`ops/sla_check.py`): `dbt/build.sh` publishes through
   `sla_check.py publish`, which stamps a `_meta` table (`data_as_of` = the newest
   ping in the extract, `contract_version`) into the staged warehouse before the

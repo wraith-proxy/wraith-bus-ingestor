@@ -1,5 +1,107 @@
 # Contracts
 
+<a id="avsc"></a>
+
+## avsc
+
+Generate the stream's Avro schema from the bus-positions data contract.
+
+The contract is the single source of the schema (ADR-0011's contract-first rule, applied
+to the stream). `run` writes contracts/bus-positions.avsc from the contract; `check`
+exits non-zero, printing a unified diff, when the committed schema has drifted or is
+missing. Same run/check shape as modelgen, but kept here beside contracts/validate.py.
+
+    python3 contracts/avsc.py run
+    python3 contracts/avsc.py check
+
+This module owns the mapping from contract logical types to Avro, and the two rules
+where the stream differs from the table (SINK_ASSIGNED, RECORD_TIME). Optional contract
+properties become ["null", T] unions with a null default, so adding one later stays a
+BACKWARD-compatible change for the registry.
+
+<a id="avsc.generate"></a>
+
+### generate
+
+```python
+def generate(contract_path)
+```
+
+Build the Avro record schema for the bus_positions object of a contract.
+
+**Arguments**:
+
+- `contract_path` - Path to an ODCS contract holding a `bus_positions` schema object.
+  
+
+**Returns**:
+
+  The Avro schema as a dict, fields in contract property order.
+  
+
+**Raises**:
+
+- `ValueError` - If a property has a logicalType with no Avro mapping.
+
+<a id="avsc.render"></a>
+
+### render
+
+```python
+def render(schema)
+```
+
+Serialise a schema exactly as it is committed.
+
+**Arguments**:
+
+- `schema` - The Avro schema dict from generate().
+  
+
+**Returns**:
+
+  JSON text, 2-space indent, with a trailing newline.
+
+<a id="avsc.check"></a>
+
+### check
+
+```python
+def check(contract_path, avsc_path)
+```
+
+Compare a committed schema with what the contract generates now.
+
+**Arguments**:
+
+- `contract_path` - Path to the source contract.
+- `avsc_path` - Path to the committed Avro schema.
+  
+
+**Returns**:
+
+  Problems found, empty when the schema is in sync: one message for a missing
+  schema, or one unified diff (committed -> generated) for a drifted one.
+
+<a id="avsc.main"></a>
+
+### main
+
+```python
+def main(argv)
+```
+
+Command-line entry point: `run` writes the schema, `check` reports drift.
+
+**Arguments**:
+
+- `argv` - Command-line arguments, without the program name.
+  
+
+**Returns**:
+
+  Process exit code: 1 when `check` finds a problem, otherwise 0.
+
 <a id="policy"></a>
 
 ## policy
