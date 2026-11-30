@@ -22,6 +22,13 @@ ai_context:
     is reused by unrelated operators. Identify a Vehicle by its operator and busId
     together, never by busId alone, and read a journey reference only together with
     the operator.
+    This ontology is read-only, so it has no action types, intentionally: nothing a
+    user does through the map writes back to any object. The only writer in the
+    system is the ingestor appending to bus_positions, which is a pipeline, not a
+    user action, and is governed by contracts/bus-positions.odcs.yaml rather than
+    modelled here. If write-back is ever added -- a user correcting a wrong stop
+    sequence, say -- it belongs here as a proper action type with its own
+    validation.
 ontology:
 - concept: OperatorRef
   type: ValueType
@@ -83,6 +90,54 @@ ontology:
     used wherever the data does not support an honest answer -- it is not an
     error state.
   requires: ["RagStatus IN ('early', 'on_time', 'late', 'unknown')"]
+- concept: LocalityNorm
+  type: ValueType
+  extends: [String]
+  description: >-
+    Locality name upper-cased, punctuation stripped, whitespace collapsed. Search
+    terms are normalised identically. Example: 'WILMSLOW'.
+- concept: DayType
+  type: ValueType
+  extends: [String]
+  description: >-
+    Service day class from the local (Europe/London) date. Bank holidays are not
+    detected and classify as weekday.
+  requires: ["DayType IN ('weekday', 'sat', 'sun')"]
+- concept: HourBand
+  type: ValueType
+  extends: [String]
+  description: >-
+    Local-time band. night 22:00-05:59, am_peak 06:00-09:59, inter 10:00-15:59,
+    pm_peak 16:00-18:59, evening 19:00-21:59.
+  requires: ["HourBand IN ('night', 'am_peak', 'inter', 'pm_peak', 'evening')"]
+# The pooled fallback rows of eta_models use '*' for "all". Journey and Vehicle
+# never do, so these are separate types and the strict enums above stay strict.
+- concept: DirectionOrAll
+  type: ValueType
+  extends: [String]
+  description: Direction as above, or '*' for a model fitted across every direction.
+  requires: ["DirectionOrAll IN ('inbound', 'outbound', 'clockwise', 'anticlockwise', '*')"]
+- concept: DayTypeOrAll
+  type: ValueType
+  extends: [String]
+  description: Day type as above, or '*' for a model fitted across every day type.
+  requires: ["DayTypeOrAll IN ('weekday', 'sat', 'sun', '*')"]
+- concept: HourBandOrAll
+  type: ValueType
+  extends: [String]
+  description: Hour band as above, or '*' for a model fitted across every hour band.
+  requires: ["HourBandOrAll IN ('night', 'am_peak', 'inter', 'pm_peak', 'evening', '*')"]
+- concept: DelaySecondsStat
+  type: ValueType
+  extends: [Float]
+  description: >-
+    A statistic over delays (median, percentile). Fractional, because the median
+    of an even count can fall between two whole seconds, so it is not
+    DelaySeconds. Unit: seconds.
+- concept: StopCount
+  type: ValueType
+  extends: [Integer]
+  description: A number of stops.
 - concept: Operator
   type: EntityType
   description: A bus company, identified by its National Operator Code.
@@ -306,6 +361,28 @@ ontology:
     - concept: ServiceNumber
     multiplicity: OneToOne
     verbalizes: ['{Line} is identified by {ServiceNumber}']
+  # No multiplicity: many-to-many.
+  - name: lineServesLocality
+    description: >-
+      Published, not observed: a line serves a locality because the timetable
+      has it calling at a stop there (since ADR-0008; it used to be inferred from
+      pings). This is the link the place-search feature traverses. Empty for
+      London. Joined through the timetable's gtfs_line_localities (line,
+      locality_norm), which also carries n_stops (see stopsInLocality).
+    roles:
+    - concept: Locality
+    verbalizes:
+    - '{Line} serves {Locality}'
+    - '{Locality} is served by {Line}'
+  - name: stopsInLocality
+    description: >-
+      The n_stops carried by lineServesLocality: how many stops the line calls at
+      in the locality.
+    roles:
+    - concept: Locality
+    - concept: StopCount
+    multiplicity: ManyToOne
+    verbalizes: ['{Line} calls in {Locality} at {StopCount} stops']
 - concept: Stop
   type: EntityType
   description: >-
@@ -402,3 +479,165 @@ ontology:
     - concept: Float
     multiplicity: ManyToOne
     verbalizes: ['{LineStop} is scheduled {Float} seconds after the first stop']
+- concept: Locality
+  type: EntityType
+  description: A settlement with at least one bus stop. The unit the user searches by.
+  identify_by: [localityNorm]
+  relationships:
+  - name: localityNorm
+    description: The normalised locality name.
+    roles:
+    - concept: LocalityNorm
+    multiplicity: OneToOne
+    verbalizes: ['{Locality} is identified by {LocalityNorm}']
+  - name: localityName
+    description: The display form of the name, as NaPTAN spells it.
+    roles:
+    - concept: String
+    multiplicity: ManyToOne
+    verbalizes: ['{Locality} is named {String}']
+  - name: latitude
+    description: WGS84 latitude of the centroid of the locality's stops.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Locality} is at latitude {Float}']
+  - name: longitude
+    description: WGS84 longitude of the centroid of the locality's stops.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{Locality} is at longitude {Float}']
+  - name: stopCount
+    description: Stops in the locality.
+    roles:
+    - concept: Integer
+    multiplicity: ManyToOne
+    verbalizes: ['{Locality} has {Integer} stops']
+- concept: TravelTimeModel
+  type: EntityType
+  description: >-
+    A fitted linear regression of remaining seconds on remaining kilometres for
+    one temporal grain. The coefficients are the model; there is no artefact.
+  identify_by: [operatorRef, travelTimeModelForLine, direction, dayType, hourBand]
+  relationships:
+  - name: operatorRef
+    description: The operator the model was fitted for, or '*' for the pooled fit across operators.
+    roles:
+    - concept: OperatorRef
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} is fitted for operator {OperatorRef}']
+  # The old lineHasTravelTimeModel, reversed: declared on the many side.
+  - name: travelTimeModelForLine
+    description: >-
+      The line the model was fitted for. '*' marks a pooled fallback row and is
+      not a published service number.
+    roles:
+    - concept: Line
+    multiplicity: ManyToOne
+    verbalizes:
+    - '{TravelTimeModel} models {Line}'
+    - '{Line} is modelled by {TravelTimeModel}'
+  - name: direction
+    description: The direction grain of the fit.
+    roles:
+    - concept: DirectionOrAll
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} is fitted for direction {DirectionOrAll}']
+  - name: dayType
+    description: The day type grain of the fit.
+    roles:
+    - concept: DayTypeOrAll
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} is fitted for day type {DayTypeOrAll}']
+  - name: hourBand
+    description: The hour band grain of the fit.
+    roles:
+    - concept: HourBandOrAll
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} is fitted for hour band {HourBandOrAll}']
+  - name: slopeSecondsPerKm
+    description: Regression slope, in seconds per remaining kilometre.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} has slope {Float}']
+  - name: interceptSeconds
+    description: >-
+      Absorbs terminus dwell. The reason this model may not be used to compute
+      lateness.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} has intercept {Float}']
+  - name: rSquared
+    description: Coefficient of determination of the fit.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} has R squared {Float}']
+  - name: observations
+    description: Pings behind the fit.
+    roles:
+    - concept: Integer
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} is fitted on {Integer} observations']
+  - name: meanSpeedKmh
+    description: Mean speed the slope implies, in km/h.
+    roles:
+    - concept: Float
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} implies a mean speed of {Float} km/h']
+- concept: PunctualityProfile
+  type: EntityType
+  description: >-
+    Observed lateness at journey end for a line and temporal grain. Proposed
+    rather than active: it needs aimed times, which have only been captured
+    since 2026-09-12, so it is legitimately empty on a fresh install.
+  identify_by: [punctualityProfileForLine, direction, dayType, hourBand]
+  relationships:
+  # The old lineHasPunctualityProfile, reversed: declared on the many side.
+  - name: punctualityProfileForLine
+    description: The line whose lateness the profile summarises.
+    roles:
+    - concept: Line
+    multiplicity: ManyToOne
+    verbalizes:
+    - '{PunctualityProfile} profiles {Line}'
+    - '{Line} has punctuality {PunctualityProfile}'
+  - name: direction
+    description: The direction of travel profiled.
+    roles:
+    - concept: Direction
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} covers direction {Direction}']
+  - name: dayType
+    description: The day type profiled.
+    roles:
+    - concept: DayType
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} covers day type {DayType}']
+  - name: hourBand
+    description: The hour band profiled.
+    roles:
+    - concept: HourBand
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} covers hour band {HourBand}']
+  - name: medianDelaySeconds
+    description: Median lateness at journey end.
+    roles:
+    - concept: DelaySecondsStat
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} has median delay {DelaySecondsStat}']
+  - name: p90DelaySeconds
+    description: 90th percentile lateness at journey end.
+    roles:
+    - concept: DelaySecondsStat
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} has 90th percentile delay {DelaySecondsStat}']
+  - name: journeyCount
+    description: Journeys behind the profile.
+    roles:
+    - concept: Integer
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} summarises {Integer} journeys']
