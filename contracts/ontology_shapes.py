@@ -147,12 +147,13 @@ SIDECAR = _Obj(
 
 
 # An ODCS contract is open too: only what the validator walks is shaped.
+_SCALAR = object()  # anything hashable by the validator: not a list, not a mapping
 _PROPERTY = _Obj(
     "property",
     {"name": str},
     {
         "logicalType": str,
-        "enum": _List(_Obj("enum entry", {"value": None}, closed=False)),
+        "enum": _List(_Obj("enum entry", {"value": _SCALAR}, closed=False)),
         "examples": _List(None),
     },
     closed=False,
@@ -170,7 +171,7 @@ _SCHEMA_OBJECT = _Obj(
 CONTRACT = _Obj(
     "contract",
     {"schema": _List(_SCHEMA_OBJECT)},
-    {"servers": _List(_Obj("server", {}, closed=False))},
+    {"servers": _List(_Obj("server", {}, {"server": str, "type": str}, closed=False))},
     closed=False,
 )
 
@@ -218,6 +219,9 @@ def _walk(spec, node, where, key, res):
     if spec is str:
         if not isinstance(node, str) or not node:
             res.fail(where, f"shape: {key} must be a non-empty string, got {node!r}")
+    elif spec is _SCALAR:
+        if isinstance(node, (list, dict)):
+            res.fail(where, f"shape: {key} must be a single value, got {node!r}")
     elif isinstance(spec, _OneOf):
         if node not in spec.values:
             res.fail(where, f"shape: {key} {node!r} is not {' or '.join(spec.values)}")

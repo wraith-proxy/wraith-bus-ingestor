@@ -1768,3 +1768,18 @@ def test_real_sidecar_keeps_its_row_grain_functions_and_display_entries():
         "Vehicle.journeyRef", "Vehicle.lineId", "Vehicle.ragStatus", "Vehicle.recordedAt",
         "Vehicle.vehicleOperatedBy", "Vehicle.vehicleWorking",
     ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "schema: []\nservers: [{server: [a]}]\n",
+        "schema: []\nservers: [{type: [a]}]\n",
+        "schema: [{name: t, properties: [{name: p, enum: [{value: [a]}]}]}]\n",
+    ],
+)
+def test_contract_with_a_list_where_a_scalar_belongs_fails(tmp_path, body):
+    (tmp_path / "bus-marts.odcs.yaml").write_text(body)
+    res = validate.Result()
+    assert ontology_check.load_contracts(tmp_path, ["bus-marts.odcs.yaml"], res) is None
+    assert res.failures
