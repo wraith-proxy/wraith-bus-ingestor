@@ -21,8 +21,8 @@
     3. line changes         -- the vehicle has been reassigned to another service
     4. implied speed > 120 km/h between consecutive pings
     5. the vehicle has just pulled away after standing still for ~9 minutes
-    6. gap > 9 minutes      -- no new report for that long means it was standing
-                               (see "Why 6 exists" below). Knob: 9 * 60 seconds.
+  (A condition 6, "gap > 9 minutes" from #117, was superseded by #119 and
+  removed: time-based condition 5 sees a layover without repeats, see below.)
 
   A vehicle is (operator, bus_id), NOT bus_id. Operators mint their own vehicle
   refs, so bus_id '154' is line 37/SWWD in Hampshire, line 11/TFCN in Cornwall
@@ -63,26 +63,32 @@
   first-ping-to-last-ping bearing (used to infer direction) pure noise.
   Detecting the layover directly fixes it: with condition 5 the loop-back share
   drops to 16% and the median journey becomes a plausible 45 min / 9.8 km.
-  Ceilings: stood still = moved < 500 m over the previous 9 minutes (3 ping
-  buckets). A bus crawling below 3.3 km/h for nine solid minutes in extreme
-  congestion will be split in two; that loses a little data but corrupts none.
+  Condition 5 is read off positions AS OF earlier times, not off earlier rows.
+  asof(T) = the position of the latest ping, by `ord`, at or before T, looking
+  back at most 20 minutes from the current ping P (none there: no position).
+    is_standing(P)  = asof(P - 9 min) exists and P is less than 500 m from it.
+    was_standing(P) = asof(P - 3 min) and asof(P - 12 min) both exist and are
+                      less than 500 m apart.
+  A split is was_standing and not is_standing: it had stood for 9 minutes up
+  to the previous bucket, and this ping has left.
+  Ceilings: stood still = less than 500 m over 9 minutes. A bus crawling
+  below 3.3 km/h for nine solid minutes in extreme congestion will be split
+  in two; that loses a little data but corrupts none.
 
-  Why 6 exists. Condition 5 needs pings while the bus stands on the stand, and
-  those pings are repeats: a stationary bus's AVL sends no new report, so the
-  feed keeps re-sending the last one. Once the ingestor stops writing repeats
-  (#113), a layover shows up as nothing at all, a stretch under 20 minutes
-  with no pings, and condition 5 never fires. The #114 replay measured what
-  that does: 15,109 out-and-backs glued into one journey, 8,930 journeys lost,
-  and the loop-back share up from 6.5% to 11.9%. Condition 6 reads the absence
-  of new reports as standing. The knob is 9 minutes, strictly more: buckets are
-  3 minutes, so it fires from a 12-minute gap upward, which matches condition 5
-  on data that still has repeats (four pings over 9 minutes standing, then the
-  pull-away). No distance test across the gap: the pull-away ping can already
-  be a bucket's travel from the stand. Cost: a 12-20 minute mid-route signal
-  loss now splits a journey; like condition 5, that loses a little data and
-  corrupts none. Condition 2 stays to document the depot / end-of-shift case,
-  though 6 now subsumes it. Condition 5 stays too: on data with repeats it
-  still does the work.
+  Why as-of, not a count of rows (#119). Condition 5 used to compare a ping
+  with the one three rows back (within 15 minutes), and was_standing was that
+  test on the previous row. Once repeats stop being written (#115) that
+  breaks: a stationary bus's AVL sends no new report and the feed re-sends
+  the last one, so the rows that drop out are exactly the standing ones.
+  "Three back" then reaches past the start of the standing spell (the #118
+  replay: 3,831 of 4,920 glued journeys), and "the previous row" is no longer
+  the previous bucket. On dense 3-minute data asof(P - 3) IS the previous row
+  and asof(P - 12) is four rows back, so this is the old rule. A dropped repeat
+  has the same position as the report before it, so every asof value is the
+  same whether or not repeats were written: the test is invariant to #115 by
+  construction, not by tuning. It also replaces #117's condition 6 ("gap > 9
+  minutes"), which split one ping early when the bus sent a new report from
+  the stand just before pulling away.
 
   The trick in `keyed`: flag each break as 1, then a running sum() of that flag
   over the vehicle's pings gives every journey a distinct increasing number.
@@ -192,15 +198,27 @@ with_previous as (
         lag(line)    over w as prev_line,
         lag(lat)     over w as prev_lat,
         lag(lon)     over w as prev_lon,
-        -- Three buckets back, for the "standing on the stand" test below.
-        lag(lat, 3)     over w as lat_3_back,
-        lag(lon, 3)     over w as lon_3_back,
-        lag(ping_ts, 3) over w as ping_ts_3_back,
+        -- asof(P - K min), for the "standing on the stand" test below: the
+        -- latest ping by the total order in asof_K, so lat and lon come from
+        -- the same row and ties are settled. NULL when that frame is empty.
+        arg_max(lat, ({{ ord }})) over asof_3  as lat_asof_3,
+        arg_max(lon, ({{ ord }})) over asof_3  as lon_asof_3,
+        arg_max(lat, ({{ ord }})) over asof_9  as lat_asof_9,
+        arg_max(lon, ({{ ord }})) over asof_9  as lon_asof_9,
+        arg_max(lat, ({{ ord }})) over asof_12 as lat_asof_12,
+        arg_max(lon, ({{ ord }})) over asof_12 as lon_asof_12,
         -- journey_ref is NULL for every historical row; coalescing to a sentinel
         -- keeps "NULL then NULL" from reading as a change.
         lag(coalesce(journey_ref, '~none~')) over w as prev_journey_ref
     from pings
-    window w as (partition by {{ part }} order by {{ ord }})
+    window w as (partition by {{ part }} order by {{ ord }}),
+           -- Pings from 20 minutes before P up to K minutes before P.
+           asof_3  as (partition by {{ part }} order by ping_ts
+                       range between interval 20 minutes preceding and interval 3 minutes preceding),
+           asof_9  as (partition by {{ part }} order by ping_ts
+                       range between interval 20 minutes preceding and interval 9 minutes preceding),
+           asof_12 as (partition by {{ part }} order by ping_ts
+                       range between interval 20 minutes preceding and interval 12 minutes preceding)
 
 ),
 
@@ -212,23 +230,19 @@ with_step as (
              else {{ haversine_km('prev_lat', 'prev_lon', 'lat', 'lon') }}
         end as step_km,
         date_diff('second', prev_ping_ts, ping_ts) as step_secs,
-        -- "Standing still": less than 500 m of ground covered over the previous
-        -- three ping buckets, and those buckets really were consecutive (<= 15
-        -- min, so a reporting gap is not mistaken for a stationary bus).
+        -- Standing now: less than 500 m from where it was 9 minutes ago.
         (
-            date_diff('second', ping_ts_3_back, ping_ts) between 1 and 900
-            and {{ haversine_km('lat_3_back', 'lon_3_back', 'lat', 'lon') }} < 0.5
-        ) as is_standing
+            lat_asof_9 is not null
+            and {{ haversine_km('lat_asof_9', 'lon_asof_9', 'lat', 'lon') }} < 0.5
+        ) as is_standing,
+        -- Standing as of the previous bucket: less than 500 m between where
+        -- it was 12 and 3 minutes ago. No position there (a reporting gap of
+        -- 20 minutes) is not standing.
+        (
+            lat_asof_3 is not null and lat_asof_12 is not null
+            and {{ haversine_km('lat_asof_12', 'lon_asof_12', 'lat_asof_3', 'lon_asof_3') }} < 0.5
+        ) as was_standing
     from with_previous
-
-),
-
-with_standing_history as (
-
-    select
-        *,
-        lag(is_standing) over (partition by {{ part }} order by {{ ord }}) as was_standing
-    from with_step
 
 ),
 
@@ -245,12 +259,9 @@ flagged as (
             -- Layover finished: it was standing, now it is not. The new journey
             -- starts with the first moving ping, which is what we want.
             when was_standing and not is_standing                                  then 1
-            -- No new report for more than 9 minutes: it was standing (condition
-            -- 6 in the header). Fires from a 12-minute gap, buckets being 3 min.
-            when step_secs > 9 * 60                                                then 1
             else 0
         end as is_journey_start
-    from with_standing_history
+    from with_step
 
 ),
 
