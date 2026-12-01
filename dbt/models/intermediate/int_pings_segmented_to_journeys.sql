@@ -22,6 +22,9 @@
                                same place is a stand, not a break: it splits at
                                the pull-away through condition 5, whether the
                                feed re-sent the position meanwhile or not.
+                               Or a gap of 24 hours or more, moved or not:
+                               that is past the as-of lookback (below), so
+                               condition 5 could not see the stand any more.
     3. line changes         -- the vehicle has been reassigned to another service
     4. implied speed > 120 km/h between consecutive pings
     5. the vehicle has just pulled away after standing still for ~9 minutes
@@ -68,13 +71,19 @@
   Detecting the layover directly fixes it: with condition 5 the loop-back share
   drops to 16% and the median journey becomes a plausible 45 min / 9.8 km.
   Condition 5 is read off positions AS OF earlier times, not off earlier rows.
-  asof(T) = the position of the latest ping, by `ord`, at or before T, however
-  far back (none before T in what was read: no position). Unbounded, because a
-  repeat carries a position forward for as long as the feed serves it: a bus
-  that reaches the stand at 10:09, stays silent, sends a stand report at 10:24
-  and pulls away at 10:30 has, without repeats, its last report before the
-  stand report 15 minutes back from it, and a 20-minute lookback from 10:30
-  would not see it (#121).
+  asof(T) = the position of the latest ping, by `ord`, at or before T and no
+  more than 24 hours before the ping being judged (none there in what was
+  read: no position). Long, because a repeat carries a position forward for
+  as long as the feed serves it: a bus that reaches the stand at 10:09, stays
+  silent, sends a stand report at 10:24 and pulls away at 10:30 has, without
+  repeats, its last report before the stand report 15 minutes back from it,
+  and a 20-minute lookback from 10:30 would not see it (#121). Bounded at 24
+  hours (#122), because BODS serves a report for up to about 24 hours, so
+  nothing older can be what a repeat would have carried; and because an
+  unbounded lookback made journey_key differ between a full refresh and an
+  incremental run (about 175 a day fleet-wide): a vehicle silent for
+  about a day that came back within 500 m was judged standing against a
+  position the incremental read (see the buffer below) does not have.
     is_standing(P)  = asof(P - 9 min) exists and P is less than 500 m from it.
     was_standing(P) = asof(P - 3 min) and asof(P - 12 min) both exist and are
                       less than 500 m apart.
@@ -101,9 +110,16 @@
   What is NOT invariant: condition 4. Without repeats it divides the step by
   the real silent gap, so a moving vehicle that reappears after signal loss is
   no longer split as "too fast" against a stale repeat. Known and accepted
-  (#121): it is an improvement, not a regression. Conditions 1 and 3 read
-  journey_ref and line, which a repeat copies; condition 2 needs movement, so
-  a silence at one place cannot split there with or without repeats.
+  (#121): it is an improvement, not a regression. Nor condition 5 on a repeat
+  row: the asof values are invariant, but without repeats there is no repeat
+  row for condition 5 to fire on. With repeats it fires on one when the
+  re-sent position is within 500 m of asof(P - 12) but 500 m or more from
+  asof(P - 9), which is GPS creep or jitter, not a pull-away; in the #122
+  review sample (30 Nov, 1 vehicle in 8) 262 such splits disappear when
+  repeats are dropped. Known and accepted (#122). Conditions 1 and 3 read
+  journey_ref and line, which a repeat copies; condition 2 needs movement or a
+  day's silence, so a silence of under 24 hours at one place cannot split
+  there with or without repeats.
 
   The trick in `keyed`: flag each break as 1, then a running sum() of that flag
   over the vehicle's pings gives every journey a distinct increasing number.
@@ -128,8 +144,9 @@
   the 2 dates that actually get (re)written. The buffer size is fixed at
   1 day, not a tuning knob -- it comes from the 20-minute gap / 9-minute
   standing break conditions above, which need nowhere near a full day of
-  context to resolve correctly (the as-of lookback is unbounded, but only a
-  bus silent for a whole day on one spot would reach past the buffer), and
+  context to resolve correctly (the as-of lookback and condition 2's day-long
+  gap are 24 hours, which the 1-day buffer covers; the one exception is the
+  spring-forward Sunday, a 23-hour local date, when it is the buffer), and
   from journey_key (below), which is only stable if a journey's start ping is
   inside what was read: surviving journeys last at most 5 hours
   (int_journeys_shaped_and_directed).
@@ -230,13 +247,13 @@ with_previous as (
         lag(coalesce(journey_ref, '~none~')) over w as prev_journey_ref
     from pings
     window w as (partition by {{ part }} order by rn),
-           -- Every ping up to K minutes before P.
+           -- Every ping from 24 hours up to K minutes before P.
            asof_3  as (partition by {{ part }} order by ping_ts
-                       range between unbounded preceding and interval 3 minutes preceding),
+                       range between interval 24 hours preceding and interval 3 minutes preceding),
            asof_9  as (partition by {{ part }} order by ping_ts
-                       range between unbounded preceding and interval 9 minutes preceding),
+                       range between interval 24 hours preceding and interval 9 minutes preceding),
            asof_12 as (partition by {{ part }} order by ping_ts
-                       range between unbounded preceding and interval 12 minutes preceding)
+                       range between interval 24 hours preceding and interval 12 minutes preceding)
 
 ),
 
@@ -270,7 +287,8 @@ flagged as (
         *,
         case
             when prev_ping_ts is null                                              then 1
-            when step_secs > 20 * 60 and step_km >= 0.5                            then 1
+            when step_secs > 20 * 60
+                 and (step_km >= 0.5 or step_secs >= 24 * 3600)                   then 1
             when line is distinct from prev_line                                   then 1
             when coalesce(journey_ref, '~none~') is distinct from prev_journey_ref  then 1
             when step_secs > 0 and (step_km / (step_secs / 3600.0)) > 120          then 1

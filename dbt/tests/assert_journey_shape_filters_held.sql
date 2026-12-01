@@ -10,9 +10,8 @@ select
     duration_secs,
     mean_speed_kmh
 from {{ ref('int_journeys_shaped_and_directed') }}
-where n_pings < 5
+where duration_secs < 12 * 60
    or path_km < 0.5
-   or duration_secs < 240
    or duration_secs > 5 * 3600
    or mean_speed_kmh < 1
    or mean_speed_kmh > 90

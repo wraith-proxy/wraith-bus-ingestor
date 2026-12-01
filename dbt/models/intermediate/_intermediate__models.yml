@@ -103,7 +103,7 @@ models:
               arguments:
                 values: ['weekday', 'sat', 'sun']
       - name: n_pings
-        description: Pings in the trimmed journey. At least 5 by construction -- fewer is not enough shape to measure anything.
+        description: Pings in the trimmed journey, repeats included. Not a survival filter (#122), because dropping repeats lowers it while the journey stays the same; duration_secs is the filter.
       - name: start_cum_km
         description: cum_km at the trimmed start, subtracted downstream so distances are measured from where the journey actually began moving.
       - name: start_ping_seq
@@ -118,7 +118,7 @@ models:
           straight_km / path_km near zero means the journey returned to where it
           started, which is how the terminus-layover problem was found.
       - name: duration_secs
-        description: Trimmed journey duration. Constrained to 4 minutes .. 5 hours; outside that it is a fragment or a failed segmentation.
+        description: Trimmed journey duration. Constrained to 12 minutes .. 5 hours; shorter is a fragment or too little shape to fit, longer a failed segmentation.
       - name: mean_speed_kmh
         description: path_km over duration. Constrained to 1..90 km/h -- below is a parked bus with drifting GPS, above is a vehicle-ref collision the segmentation failed to split.
       - name: dest_aimed_arr_ts

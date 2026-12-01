@@ -436,7 +436,7 @@ schema:
     name: n_pings
     logicalType: integer
     physicalType: BIGINT
-    description: Pings in the trimmed journey. At least 5 by construction -- fewer is not enough shape to measure anything.
+    description: Pings in the trimmed journey, repeats included. Not a survival filter (#122), because dropping repeats lowers it while the journey stays the same; duration_secs is the filter.
     customProperties:
     - property: typeInferredFrom
       value: dbt/models/intermediate/int_journeys_shaped_and_directed.sql:65 (count(*))
@@ -532,7 +532,7 @@ schema:
     name: duration_secs
     logicalType: integer
     physicalType: BIGINT
-    description: Trimmed journey duration. Constrained to 4 minutes .. 5 hours; outside that it is a fragment or a failed segmentation.
+    description: Trimmed journey duration. Constrained to 12 minutes .. 5 hours; shorter is a fragment or too little shape to fit, longer a failed segmentation.
     customProperties:
     - property: typeInferredFrom
       value: dbt/models/intermediate/int_journeys_shaped_and_directed.sql:95 (date_diff returns BIGINT)

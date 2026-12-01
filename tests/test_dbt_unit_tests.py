@@ -32,8 +32,14 @@ def test_segmentation_unit_tests_pass(tmp_path):
     subprocess.run(
         [str(ROOT / "ops" / "dbt_sandbox.sh"), str(sb)], check=True, capture_output=True
     )
-    built = _dbt(sb, "run", "--empty", "--select", "+int_pings_segmented_to_journeys")
+    built = _dbt(sb, "run", "--empty", "--select", "+int_journeys_shaped_and_directed")
     assert built.returncode == 0, built.stdout[-2000:] + built.stderr[-2000:]
-    r = _dbt(sb, "test", "--select", "int_pings_segmented_to_journeys,test_type:unit")
+    r = _dbt(
+        sb,
+        "test",
+        "--select",
+        "int_pings_segmented_to_journeys,test_type:unit",
+        "int_journeys_shaped_and_directed,test_type:unit",
+    )
     assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
-    assert "PASS=16" in r.stdout, r.stdout[-2000:]
+    assert "PASS=22" in r.stdout, r.stdout[-2000:]
