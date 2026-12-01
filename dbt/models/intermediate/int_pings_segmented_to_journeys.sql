@@ -15,9 +15,13 @@
 
   Break conditions, ORed:
     1. journey_ref changes  -- authoritative when present (post 2026-09-12 only)
-    2. gap > 20 minutes     -- pings are 3-minute buckets, so 20 min is ~7
-                               consecutive missing buckets: depot, end of shift,
-                               or sustained signal loss.
+    2. gap > 20 minutes and moved at least 500 m across it -- pings are
+                               3-minute buckets, so 20 min is ~7 consecutive
+                               missing buckets: depot, end of shift, or
+                               sustained signal loss. A long silence at the
+                               same place is a stand, not a break: it splits at
+                               the pull-away through condition 5, whether the
+                               feed re-sent the position meanwhile or not.
     3. line changes         -- the vehicle has been reassigned to another service
     4. implied speed > 120 km/h between consecutive pings
     5. the vehicle has just pulled away after standing still for ~9 minutes
@@ -64,8 +68,13 @@
   Detecting the layover directly fixes it: with condition 5 the loop-back share
   drops to 16% and the median journey becomes a plausible 45 min / 9.8 km.
   Condition 5 is read off positions AS OF earlier times, not off earlier rows.
-  asof(T) = the position of the latest ping, by `ord`, at or before T, looking
-  back at most 20 minutes from the current ping P (none there: no position).
+  asof(T) = the position of the latest ping, by `ord`, at or before T, however
+  far back (none before T in what was read: no position). Unbounded, because a
+  repeat carries a position forward for as long as the feed serves it: a bus
+  that reaches the stand at 10:09, stays silent, sends a stand report at 10:24
+  and pulls away at 10:30 has, without repeats, its last report before the
+  stand report 15 minutes back from it, and a 20-minute lookback from 10:30
+  would not see it (#121).
     is_standing(P)  = asof(P - 9 min) exists and P is less than 500 m from it.
     was_standing(P) = asof(P - 3 min) and asof(P - 12 min) both exist and are
                       less than 500 m apart.
@@ -89,6 +98,12 @@
   construction, not by tuning. It also replaces #117's condition 6 ("gap > 9
   minutes"), which split one ping early when the bus sent a new report from
   the stand just before pulling away.
+  What is NOT invariant: condition 4. Without repeats it divides the step by
+  the real silent gap, so a moving vehicle that reappears after signal loss is
+  no longer split as "too fast" against a stale repeat. Known and accepted
+  (#121): it is an improvement, not a regression. Conditions 1 and 3 read
+  journey_ref and line, which a repeat copies; condition 2 needs movement, so
+  a silence at one place cannot split there with or without repeats.
 
   The trick in `keyed`: flag each break as 1, then a running sum() of that flag
   over the vehicle's pings gives every journey a distinct increasing number.
@@ -113,9 +128,11 @@
   the 2 dates that actually get (re)written. The buffer size is fixed at
   1 day, not a tuning knob -- it comes from the 20-minute gap / 9-minute
   standing break conditions above, which need nowhere near a full day of
-  context to resolve correctly, and from journey_key (below), which is only
-  stable if a journey's start ping is inside what was read: surviving
-  journeys last at most 5 hours (int_journeys_shaped_and_directed).
+  context to resolve correctly (the as-of lookback is unbounded, but only a
+  bus silent for a whole day on one spot would reach past the buffer), and
+  from journey_key (below), which is only stable if a journey's start ping is
+  inside what was read: surviving journeys last at most 5 hours
+  (int_journeys_shaped_and_directed).
 
   AMENDED 2026-09-20 -- the window arithmetic used to be off by dates, and the
   first correction of it was too aggressive. It read
@@ -182,7 +199,10 @@ with pings as (
         lat,
         lon,
         origin_aimed_dep_ts,
-        dest_aimed_arr_ts
+        dest_aimed_arr_ts,
+        -- The total order `ord` as one integer, numbered once, so the as-of
+        -- lookups below compare an integer rather than a five-field key.
+        row_number() over (partition by {{ part }} order by {{ ord }}) as rn
     from {{ ref('stg_bods__vehicle_pings') }}
     {% if is_incremental() %}
     where ping_local_date >= (select max(ping_local_date) from {{ this }}) - interval '2 days'
@@ -199,26 +219,24 @@ with_previous as (
         lag(lat)     over w as prev_lat,
         lag(lon)     over w as prev_lon,
         -- asof(P - K min), for the "standing on the stand" test below: the
-        -- latest ping by the total order in asof_K, so lat and lon come from
-        -- the same row and ties are settled. NULL when that frame is empty.
-        arg_max(lat, ({{ ord }})) over asof_3  as lat_asof_3,
-        arg_max(lon, ({{ ord }})) over asof_3  as lon_asof_3,
-        arg_max(lat, ({{ ord }})) over asof_9  as lat_asof_9,
-        arg_max(lon, ({{ ord }})) over asof_9  as lon_asof_9,
-        arg_max(lat, ({{ ord }})) over asof_12 as lat_asof_12,
-        arg_max(lon, ({{ ord }})) over asof_12 as lon_asof_12,
+        -- latest ping by the total order in asof_K, as one {lat, lon} so both
+        -- come from the same row and ties are settled. NULL when the frame is
+        -- empty.
+        arg_max({'lat': lat, 'lon': lon}, rn) over asof_3  as pos_asof_3,
+        arg_max({'lat': lat, 'lon': lon}, rn) over asof_9  as pos_asof_9,
+        arg_max({'lat': lat, 'lon': lon}, rn) over asof_12 as pos_asof_12,
         -- journey_ref is NULL for every historical row; coalescing to a sentinel
         -- keeps "NULL then NULL" from reading as a change.
         lag(coalesce(journey_ref, '~none~')) over w as prev_journey_ref
     from pings
-    window w as (partition by {{ part }} order by {{ ord }}),
-           -- Pings from 20 minutes before P up to K minutes before P.
+    window w as (partition by {{ part }} order by rn),
+           -- Every ping up to K minutes before P.
            asof_3  as (partition by {{ part }} order by ping_ts
-                       range between interval 20 minutes preceding and interval 3 minutes preceding),
+                       range between unbounded preceding and interval 3 minutes preceding),
            asof_9  as (partition by {{ part }} order by ping_ts
-                       range between interval 20 minutes preceding and interval 9 minutes preceding),
+                       range between unbounded preceding and interval 9 minutes preceding),
            asof_12 as (partition by {{ part }} order by ping_ts
-                       range between interval 20 minutes preceding and interval 12 minutes preceding)
+                       range between unbounded preceding and interval 12 minutes preceding)
 
 ),
 
@@ -232,15 +250,15 @@ with_step as (
         date_diff('second', prev_ping_ts, ping_ts) as step_secs,
         -- Standing now: less than 500 m from where it was 9 minutes ago.
         (
-            lat_asof_9 is not null
-            and {{ haversine_km('lat_asof_9', 'lon_asof_9', 'lat', 'lon') }} < 0.5
+            pos_asof_9 is not null
+            and {{ haversine_km('pos_asof_9.lat', 'pos_asof_9.lon', 'lat', 'lon') }} < 0.5
         ) as is_standing,
         -- Standing as of the previous bucket: less than 500 m between where
-        -- it was 12 and 3 minutes ago. No position there (a reporting gap of
-        -- 20 minutes) is not standing.
+        -- it was 12 and 3 minutes ago. No position there (the vehicle's first
+        -- 12 minutes in what was read) is not standing.
         (
-            lat_asof_3 is not null and lat_asof_12 is not null
-            and {{ haversine_km('lat_asof_12', 'lon_asof_12', 'lat_asof_3', 'lon_asof_3') }} < 0.5
+            pos_asof_3 is not null and pos_asof_12 is not null
+            and {{ haversine_km('pos_asof_12.lat', 'pos_asof_12.lon', 'pos_asof_3.lat', 'pos_asof_3.lon') }} < 0.5
         ) as was_standing
     from with_previous
 
@@ -252,7 +270,7 @@ flagged as (
         *,
         case
             when prev_ping_ts is null                                              then 1
-            when step_secs > 20 * 60                                               then 1
+            when step_secs > 20 * 60 and step_km >= 0.5                            then 1
             when line is distinct from prev_line                                   then 1
             when coalesce(journey_ref, '~none~') is distinct from prev_journey_ref  then 1
             when step_secs > 0 and (step_km / (step_secs / 3600.0)) > 120          then 1
