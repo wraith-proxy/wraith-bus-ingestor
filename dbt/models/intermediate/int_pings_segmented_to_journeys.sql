@@ -106,8 +106,11 @@
   the last one, so the rows that drop out are exactly the standing ones.
   "Three back" then reaches past the start of the standing spell (the #118
   replay: 3,831 of 4,920 glued journeys), and "the previous row" is no longer
-  the previous bucket. On dense 3-minute data asof(P - 3) IS the previous row
-  and asof(P - 12) is four rows back, so this is the old rule. A dropped repeat
+  the previous bucket. With one row per 3-minute bucket asof(P - 3) IS the
+  previous row and asof(P - 12) is four rows back, so this is the old rule.
+  It differs where a bucket holds two rows (a line change inside the bucket,
+  about 45k buckets a day): the old count reached back less than 9 minutes
+  and split one ping early; the as-of test splits at the pull-away. A dropped repeat
   has the same position as the report before it, so every asof value is the
   same whether or not repeats were written: the test is invariant to #115 by
   construction, not by tuning. It also replaces #117's condition 6 ("gap > 9
@@ -120,9 +123,12 @@
   row: the asof values are invariant, but without repeats there is no repeat
   row for condition 5 to fire on. With repeats it fires on one when the
   re-sent position is within 500 m of asof(P - 12) but 500 m or more from
-  asof(P - 9), which is GPS creep or jitter, not a pull-away; in the #122
-  review sample (30 Nov, 1 vehicle in 8) 262 such splits disappear when
-  repeats are dropped. Known and accepted (#122). Conditions 1 and 3 read
+  asof(P - 9). Mostly that is GPS creep or jitter, and the split only moves
+  by a ping (#122). But sometimes it is the only layover split between two
+  real trips: in the #120 replay of 30 Nov, dropping repeats glued 59
+  out-and-backs this way (TFLO|SN17MKU). They all change
+  origin_aimed_dep_ts with journey_ref NULL, which segmentation ignores; #124
+  tracks that. Conditions 1 and 3 read
   journey_ref and line, which a repeat copies; condition 2 needs movement or
   23 hours' silence, so a shorter silence at one place cannot split there
   with or without repeats.
