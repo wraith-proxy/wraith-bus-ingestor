@@ -21,6 +21,8 @@
     3. line changes         -- the vehicle has been reassigned to another service
     4. implied speed > 120 km/h between consecutive pings
     5. the vehicle has just pulled away after standing still for ~9 minutes
+    6. gap > 9 minutes      -- no new report for that long means it was standing
+                               (see "Why 6 exists" below). Knob: 9 * 60 seconds.
 
   A vehicle is (operator, bus_id), NOT bus_id. Operators mint their own vehicle
   refs, so bus_id '154' is line 37/SWWD in Hampshire, line 11/TFCN in Cornwall
@@ -59,11 +61,28 @@
   straight line of where they started -- i.e. they were out-and-backs glued
   together, which makes "distance remaining" meaningless and makes the
   first-ping-to-last-ping bearing (used to infer direction) pure noise.
-  Detecting the layover directly fixes it: with condition 6 the loop-back share
+  Detecting the layover directly fixes it: with condition 5 the loop-back share
   drops to 16% and the median journey becomes a plausible 45 min / 9.8 km.
   Ceilings: stood still = moved < 500 m over the previous 9 minutes (3 ping
   buckets). A bus crawling below 3.3 km/h for nine solid minutes in extreme
   congestion will be split in two; that loses a little data but corrupts none.
+
+  Why 6 exists. Condition 5 needs pings while the bus stands on the stand, and
+  those pings are repeats: a stationary bus's AVL sends no new report, so the
+  feed keeps re-sending the last one. Once the ingestor stops writing repeats
+  (#113), a layover shows up as nothing at all, a stretch under 20 minutes
+  with no pings, and condition 5 never fires. The #114 replay measured what
+  that does: 15,109 out-and-backs glued into one journey, 8,930 journeys lost,
+  and the loop-back share up from 6.5% to 11.9%. Condition 6 reads the absence
+  of new reports as standing. The knob is 9 minutes, strictly more: buckets are
+  3 minutes, so it fires from a 12-minute gap upward, which matches condition 5
+  on data that still has repeats (four pings over 9 minutes standing, then the
+  pull-away). No distance test across the gap: the pull-away ping can already
+  be a bucket's travel from the stand. Cost: a 12-20 minute mid-route signal
+  loss now splits a journey; like condition 5, that loses a little data and
+  corrupts none. Condition 2 stays to document the depot / end-of-shift case,
+  though 6 now subsumes it. Condition 5 stays too: on data with repeats it
+  still does the work.
 
   The trick in `keyed`: flag each break as 1, then a running sum() of that flag
   over the vehicle's pings gives every journey a distinct increasing number.
@@ -226,6 +245,9 @@ flagged as (
             -- Layover finished: it was standing, now it is not. The new journey
             -- starts with the first moving ping, which is what we want.
             when was_standing and not is_standing                                  then 1
+            -- No new report for more than 9 minutes: it was standing (condition
+            -- 6 in the header). Fires from a 12-minute gap, buckets being 3 min.
+            when step_secs > 9 * 60                                                then 1
             else 0
         end as is_journey_start
     from with_standing_history
