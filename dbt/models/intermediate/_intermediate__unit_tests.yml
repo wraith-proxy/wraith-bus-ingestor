@@ -483,9 +483,10 @@ unit_tests:
   # 9. Silent for 25 hours at one place, then away: the bus parks at 09:06 on
   #    the 28th and its next report is at 10:06 on the 29th, from the same
   #    spot. Split at the return ping (condition 2): the as-of lookback stops
-  #    at 24 hours, and BODS serves a report for up to about 24 hours, so no
-  #    repeat can bridge such a gap. A silence has no repeat rows to drop, so
-  #    this case and the next have no "_dropped" twin.
+  #    at 23 hours (the shortest local day), and BODS serves a report for up
+  #    to about 24 hours, so no repeat can bridge such a gap. A silence has no
+  #    repeat rows to drop, so this case and the next two have no "_dropped"
+  #    twin.
 
   - name: segmentation_splits_at_the_return_ping_after_a_25_hour_silence_at_one_place
     model: int_pings_segmented_to_journeys
@@ -510,9 +511,36 @@ unit_tests:
         - {ping_ts: '2026-11-29 10:09:00', journey_key: 'OPA|1#1795946760000'}
         - {ping_ts: '2026-11-29 10:12:00', journey_key: 'OPA|1#1795946760000'}
 
+  #    The same after 23.5 hours (back at 08:36 on the 29th): between the
+  #    23-hour lookback and 24 hours. The gap split and the lookback share one
+  #    bound, so a silence there cannot fall between them and be glued.
+
+  - name: segmentation_splits_at_the_return_ping_after_a_23_and_a_half_hour_silence_at_one_place
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-28 09:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-28 09:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-28 09:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-29 08:36:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-29 08:39:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-29 08:42:00', lat: 51.036, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-28 09:00:00', journey_key: 'OPA|1#1795856400000'}
+        - {ping_ts: '2026-11-28 09:03:00', journey_key: 'OPA|1#1795856400000'}
+        - {ping_ts: '2026-11-28 09:06:00', journey_key: 'OPA|1#1795856400000'}
+        - {ping_ts: '2026-11-29 08:36:00', journey_key: 'OPA|1#1795941360000'}
+        - {ping_ts: '2026-11-29 08:39:00', journey_key: 'OPA|1#1795941360000'}
+        - {ping_ts: '2026-11-29 08:42:00', journey_key: 'OPA|1#1795941360000'}
+
   # 10. Silent for 2 hours at one place, then away: parks at 10:06, reports
   #     from the same spot at 12:06, moves at 12:09. No split at the return
-  #     ping (under 24 hours and no movement across the gap); the split is
+  #     ping (under 23 hours and no movement across the gap); the split is
   #     at the pull-away, 12:09 (condition 5).
 
   - name: segmentation_keeps_the_return_ping_after_a_2_hour_silence_at_one_place
@@ -545,7 +573,7 @@ unit_tests:
   #     run reads from the 28th and never sees Friday. With an unbounded as-of
   #     lookback the full refresh saw Friday's standing and split at 06:06,
   #     while the incremental run started the journey at 06:00. With the
-  #     24-hour bound both start it at 06:00 (condition 2 on the full refresh,
+  #     23-hour bound both start it at 06:00 (condition 2 on the full refresh,
   #     the first ping read on the incremental run).
 
   - name: segmentation_full_refresh_keys_a_return_after_a_silent_day

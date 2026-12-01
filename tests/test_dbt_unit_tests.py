@@ -42,4 +42,4 @@ def test_segmentation_unit_tests_pass(tmp_path):
         "int_journeys_shaped_and_directed,test_type:unit",
     )
     assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
-    assert "PASS=22" in r.stdout, r.stdout[-2000:]
+    assert "PASS=23" in r.stdout, r.stdout[-2000:]
