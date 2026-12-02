@@ -201,3 +201,19 @@ def test_record_key_is_operator_and_bus_id_and_parses_back():
 )
 def test_a_key_from_outside_parses_without_raising(key, parts):
     assert parse_record_key(key) == parts
+
+
+def test_a_line_break_in_a_symbol_tag_or_string_becomes_a_space_on_one_ilp_line():
+    # #107: an unescaped line break splits the ILP line, and QuestDB rejects the whole batch.
+    v = activity(
+        "<MonitoredVehicleJourney><LineRef>X5</LineRef><OperatorRef>SC&#13;CM</OperatorRef>"
+        "<OriginName>Cambridge&#13;&#10;Bus Station</OriginName><VehicleLocation>"
+        "<Longitude>0.1218</Longitude><Latitude>52.2053</Latitude></VehicleLocation>"
+        "<VehicleRef>19&#10;642</VehicleRef></MonitoredVehicleJourney>"
+    )
+
+    line = to_ilp(from_activity(v))
+
+    assert "\n" not in line and "\r" not in line
+    assert line.startswith("bus_positions,bus_id=19_642,line=X5,operator=SC_CM ")
+    assert 'origin_name="Cambridge  Bus Station"' in line

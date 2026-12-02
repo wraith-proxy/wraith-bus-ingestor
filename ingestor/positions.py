@@ -13,6 +13,11 @@ from datetime import datetime
 NS = {"siri": "http://www.siri.org.uk/siri"}
 
 
+def _one_line(val):
+    """A line break would end the ILP line, and QuestDB rejects the whole batch (#107)."""
+    return val.replace("\r", " ").replace("\n", " ")
+
+
 def clean(sym):
     """Make a value safe as an ILP symbol, or return the placeholder.
 
@@ -20,14 +25,14 @@ def clean(sym):
         sym: Raw symbol, possibly None or empty.
 
     Returns:
-        The symbol with spaces and commas replaced by underscores, or "UKN"
-        when it is empty.
+        The symbol with line breaks, spaces and commas replaced by underscores, or
+        "UKN" when it is empty.
     """
-    return sym.replace(" ", "_").replace(",", "_") if sym else "UKN"
+    return _one_line(sym).replace(" ", "_").replace(",", "_") if sym else "UKN"
 
 
 def esc_tag(val):
-    """ILP tag values cannot carry spaces, commas or equals signs unescaped.
+    """ILP tag values cannot carry line breaks, spaces, commas or equals signs unescaped.
 
     Args:
         val: Tag value to escape.
@@ -35,7 +40,7 @@ def esc_tag(val):
     Returns:
         The value with those characters replaced by underscores.
     """
-    return val.replace(" ", "_").replace(",", "_").replace("=", "_")
+    return _one_line(val).replace(" ", "_").replace(",", "_").replace("=", "_")
 
 
 def esc_str(val):
@@ -45,9 +50,9 @@ def esc_str(val):
         val: String value to escape.
 
     Returns:
-        The escaped value.
+        The escaped value, with each line break replaced by a space.
     """
-    return val.replace("\\", "\\\\").replace('"', '\\"')
+    return _one_line(val).replace("\\", "\\\\").replace('"', '\\"')
 
 
 def text(el, path):

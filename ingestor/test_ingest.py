@@ -61,6 +61,16 @@ def test_the_first_poll_writes_everything_and_an_unchanged_second_writes_nothing
     assert pub.published == []
 
 
+def test_a_line_break_in_one_vehicle_does_not_split_the_batch(poll):
+    # #107: one bad field used to split its ILP line, so QuestDB rejected the whole poll.
+    pub = CapturingPublisher()
+
+    ok, posts = poll(feed(activity("T1", operator="TE\nST"), activity("T2")), pub)
+
+    assert ok is True
+    assert written(posts) == [("TE_ST", "T1"), T2]
+
+
 def test_a_vehicle_whose_recorded_at_advances_is_written_on_that_poll(poll):
     pub = CapturingPublisher()
     poll(feed(activity("T1", recorded_at=AT), activity("T2", recorded_at=AT)), pub)
