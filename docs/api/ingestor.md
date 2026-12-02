@@ -626,8 +626,8 @@ Make a value safe as an ILP symbol, or return the placeholder.
 
 **Returns**:
 
-  The symbol with spaces and commas replaced by underscores, or "UKN"
-  when it is empty.
+  The symbol with line breaks, spaces and commas replaced by underscores, or
+  "UKN" when it is empty.
 
 <a id="positions.esc_tag"></a>
 
@@ -637,7 +637,7 @@ Make a value safe as an ILP symbol, or return the placeholder.
 def esc_tag(val)
 ```
 
-ILP tag values cannot carry spaces, commas or equals signs unescaped.
+ILP tag values cannot carry line breaks, spaces, commas or equals signs unescaped.
 
 **Arguments**:
 
@@ -665,7 +665,7 @@ ILP string field values are double-quoted; escape quotes and backslashes.
 
 **Returns**:
 
-  The escaped value.
+  The escaped value, with each line break replaced by a space.
 
 <a id="positions.text"></a>
 
