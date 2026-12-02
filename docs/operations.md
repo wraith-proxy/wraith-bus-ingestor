@@ -602,9 +602,12 @@ Two details in there matter more than they look:
   before re-fetching, so the nightly never skips a day on the strength of a
   marker written for the old copy: a day still inside the window is fetched
   and marked again by the next nightly.
-- Replay leans on `bus_positions`' `DEDUP UPSERT KEYS(bus_id, timestamp)`.
+- Replay leans on `bus_positions`' `DEDUP UPSERT KEYS(timestamp, bus_id, operator)`.
   Replaying a day that was only *partially* lost re-inserts rows that are
   already there; without dedup those land as duplicates instead of no-ops.
+  The key was `(bus_id, timestamp)` until `ops/dedup_key.sh` (#106): bus ids
+  repeat across operators, so the operator belongs in it. The script is
+  idempotent; `--check` reads the key and changes nothing.
 
 ### What `REPLAY=1` does to retention
 
