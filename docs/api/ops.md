@@ -190,8 +190,9 @@ extract_day() re-reads that day from QuestDB, which is exactly where the
 rows are already missing, and BODS serves live positions only -- there is
 no backfill API to go back to. That case needs the archive, or it is gone.
 
-Depends on bus_positions' DEDUP UPSERT KEYS(bus_id, timestamp) (enabled
-2026-09-15, see docs/ROADMAP.md 1.3.0) -- without it, replaying a day that
+Depends on bus_positions' DEDUP UPSERT KEYS (enabled 2026-09-15 as
+(bus_id, timestamp), see docs/ROADMAP.md 1.3.0; (timestamp, bus_id,
+operator) since ops/dedup_key.sh, `106`) -- without it, replaying a day that
 was only partially lost (not fully missing) double-counts the rows that
 were already there.
 
