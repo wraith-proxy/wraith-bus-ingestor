@@ -240,7 +240,11 @@ EARTH_RADIUS_KM = 6371.0088
 
 STOP_RADIUS_KM = 0.100       # "near a stop" = within 100 m
 HISTORY_MINUTES = 90
-FRESHNESS_MINUTES = 5
+# The ingest window must cover MAX_POSITION_AGE_S: since ADR-0014 a row is written
+# once, when its report is first seen, so a vehicle between reports has no newer row.
+# First seen is never before RecordedAtTime, so this window keeps every vehicle the
+# age check would.
+FRESHNESS_MINUTES = MAX_POSITION_AGE_S // 60
 
 _logged = set()
 
@@ -1087,8 +1091,8 @@ def position_is_live(row, now_s):
     Freshness has to be judged on the SIRI RecordedAtTime, not on when we
     ingested the row: a stale record is re-served to us every 60 seconds and so
     always looks new. Vehicles with no recorded_at at all (pre-patch rows, and
-    operators that omit it) are let through -- the five-minute ingest window is
-    the only freshness signal available for those.
+    operators that omit it) are let through -- the ingest window
+    (FRESHNESS_MINUTES) is the only freshness signal available for those.
 
     Args:
         row: Live vehicle row.
