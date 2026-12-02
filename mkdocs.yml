@@ -83,6 +83,7 @@ nav:
       - "0011 - contract-first dbt": adr/0011-contract-first-dbt.md
       - "0012 - streaming side channel on redpanda": adr/0012-streaming-side-channel-on-redpanda.md
       - "0013 - ontology on apache ossie with a sidecar": adr/0013-ontology-moves-to-apache-ossie-with-a-local-sidecar.md
+      - "0014 - write each position report once": adr/0014-write-each-position-report-once.md
       - "Spikes": adr/spikes.md
   - Python API:
       - Overview: api/index.md

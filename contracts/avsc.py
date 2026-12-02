@@ -29,7 +29,8 @@ SCHEMA_OBJECT = "bus_positions"
 
 # Columns the sink assigns, not properties of a Position report, so the stream never
 # carries them. `timestamp` is QuestDB's receive time ("Ingest time"): the sink stamps
-# it when the row lands.
+# it when the row lands, and the ingestor writes a report only on the poll that first
+# sees it (ADR-0014).
 SINK_ASSIGNED = {"timestamp"}
 
 # The record's own time, SIRI RecordedAtTime in epoch milliseconds (the same value as

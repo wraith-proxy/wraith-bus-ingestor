@@ -2,8 +2,8 @@
 
     python3 ops/stream_compare.py [--since ISO8601] [--hours 6] [--tolerance 0.005] [--questdb URL]
 
-Both tables keep one row per poll (the live one stamped with receive time, the shadow with
-publish time), so a record the feed repeats across polls is in each several times. The
+Both tables keep one row per new report (ADR-0014), the live one stamped with first-seen time,
+the shadow with publish time. Hours written before ADR-0014 repeat a report once per poll. The
 comparison is per hour of record time (SIRI RecordedAtTime), distinct
 (operator, bus_id, recorded_at) in bus_positions against the same in bus_positions_stream,
 which also makes a replayed or doubled poll harmless. The window is the last full hours ending

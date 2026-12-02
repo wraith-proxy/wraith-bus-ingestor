@@ -2,6 +2,7 @@
 
 **Status:** Implemented 2026-09-20 (supervised migration run and publish the same night) and **confirmed in the real 03:00 service on 2026-09-21: success in 22 min 37 s**, after five consecutive failed 03:00 runs. This ADR began as a proposal and a plan; the sections below are in the order they were written, and the last one, "Amendment: what was deployed", is the current state and supersedes any "not applied" statement above it. It records a measured profile of the nightly build, ideas that were investigated and what they showed, the window fix, and the deterministic segmentation change.
 **Date:** 2026-09-20
+**Note (2026-12-02):** row counts here predate [ADR-0014](0014-write-each-position-report-once.md): `bus_positions` then repeated every vehicle's last report on every poll, about 47% of a day's rows. It now holds each report once.
 **Related:** [ADR-0008](0008-published-timetables-vs-inferred-routes.md) (whose speed claim this ADR corrects), [ADR-0001](0001-line-stops-memory-and-batching.md), [ADR-0006](0006-bus-positions-schema-optimisation.md), [docs/ROADMAP.md](../ROADMAP.md) (1.14.0), `dbt/build.sh`, `dbt/models/intermediate/int_pings_segmented_to_journeys.sql`
 
 ## Read this first

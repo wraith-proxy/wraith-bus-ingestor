@@ -104,10 +104,14 @@ plausible as (
         {{ avg_speed_kmh('path_km', 'duration_secs') }} as mean_speed_kmh
     from shaped
     -- Every filter below exists to keep a non-journey out of the regression.
-    where n_pings >= 5                          -- fewer than ~15 min of observations: not enough shape to fit anything
+    -- Survival is judged by how long the journey ran, not by n_pings (#122):
+    -- n_pings counts repeats inside the trimmed span, so dropping repeats
+    -- (#115) cost 157 of 44,436 surviving journeys on a real day that fell to
+    -- 3 or 4 pings. The trimmed span (first to last moving ping) is the same
+    -- with or without repeats, because a repeat never moves.
+    where duration_secs >= 12 * 60              -- under 12 min (five 3-minute buckets) is not enough shape to fit anything, or a fragment left over from a break
       and path_km >= 0.5                        -- under 500 m the vehicle never left the stand; all "distance remaining" is GPS jitter
-      and duration_secs >= 240                  -- under 4 min is a fragment left over from a break, not a service run
-      and duration_secs <= 5 * 3600             -- over 5 h means the segmentation failed to find a layover; keep it out rather than trust it
+      and duration_secs <= 5 * 3600            -- over 5 h means the segmentation failed to find a layover; keep it out rather than trust it
       and {{ avg_speed_kmh('path_km', 'duration_secs') }} <= 90   -- faster than 90 km/h average is a vehicle-ref collision we failed to split
       and {{ avg_speed_kmh('path_km', 'duration_secs') }} >= 1    -- slower than 1 km/h is a parked bus with drifting GPS
 

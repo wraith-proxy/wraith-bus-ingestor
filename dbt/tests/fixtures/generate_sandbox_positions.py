@@ -39,8 +39,8 @@ TRAIL_PINGS = 15     # stationary pings after the day's LAST journey, so ITS end
 # start (lat, lon), end (lat, lon), n_pings, origin/dest names+codes). ~40
 # pings at 3-minute spacing is around two hours and, at these coordinates, about
 # 20 km/h -- comfortably inside every plausibility filter in
-# int_journeys_shaped_and_directed.sql (n_pings>=5, path_km>=0.5,
-# 240s<=duration<=5h, 1<=avg speed<=90 km/h). Nobody sets `direction` here, on
+# int_journeys_shaped_and_directed.sql (12 min<=duration<=5h, path_km>=0.5,
+# 1<=avg speed<=90 km/h). Nobody sets `direction` here, on
 # purpose, the same way the real feed doesn't for every journey -- these rows
 # surface as direction = NULL, same as a real untagged journey would.
 JOURNEYS = [

@@ -1,7 +1,8 @@
 """Ingestor test fixtures: one poll with HTTP faked, and the live stream on throwaway names.
 
 `poll` imports ingest.py with BODS and QuestDB replaced at its HTTP boundary (its requests
-module), so a poll never reaches the feed or the live bus_positions table.
+module), so a poll never reaches the feed or the live bus_positions table. Successive calls
+within one test carry the last-seen state forward, as main() does.
 
 `live` skips cleanly when any of the three does not answer or the `stream` extra is not
 installed. `names` gives each test its own topic, DLQ topic, subject, consumer group, shadow
@@ -52,9 +53,10 @@ def activity(bus_id="T1", operator="TEST", recorded_at="2026-11-29T10:15:30+00:0
 class FakeHttp:
     """Stands in for the requests module as ingest.py uses it: one feed, captured posts."""
 
-    def __init__(self, body):
-        """Serve body as the feed."""
+    def __init__(self, body, post_status=204):
+        """Serve body as the feed; answer every QuestDB post with post_status."""
         self.body = body
+        self.post_status = post_status
         self.posts = []
 
     def get(self, url, timeout):
@@ -64,20 +66,25 @@ class FakeHttp:
     def post(self, url, data, timeout):
         """The QuestDB write: captured, never sent."""
         self.posts.append(data)
-        return SimpleNamespace(status_code=204)
+        return SimpleNamespace(status_code=self.post_status, ok=200 <= self.post_status < 300)
 
 
 @pytest.fixture
 def poll(monkeypatch):
-    """A function running one ingest() over a feed body: (result, posted ILP bodies)."""
+    """A function running one ingest() over a feed body: (result, posted ILP bodies).
+
+    Each call is the next poll: it starts from the last-seen state the previous call returned.
+    """
     monkeypatch.setenv("BODS_API_KEY", "not-a-key")
     monkeypatch.setenv("QUESTDB_URL", "http://questdb.invalid")
     ingest = importlib.import_module("ingest")
+    state = {"seen": {}}
 
-    def run(body, publisher):
-        http = FakeHttp(body)
+    def run(body, publisher, post_status=204):
+        http = FakeHttp(body, post_status)
         monkeypatch.setattr(ingest, "requests", http)
-        return ingest.ingest(publisher), http.posts
+        ok, state["seen"] = ingest.ingest(publisher, state["seen"])
+        return ok, http.posts
 
     return run
 

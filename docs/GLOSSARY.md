@@ -17,7 +17,7 @@ _Avoid_: extension, overlay, second ontology
 ### Positions and vehicles
 
 **Position report**:
-One raw row from the live feed: where a vehicle says it is, polled about every 60 seconds.
+One raw row from the live feed: where a vehicle says it is, and when (`recorded_at`). The feed is polled every 60 seconds, and each report is written once, when first seen (ADR-0014).
 _Avoid_: ping (for the raw row), reading, poll
 
 **Ping**:

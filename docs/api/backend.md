@@ -678,8 +678,8 @@ Is this vehicle actually reporting, or is the feed replaying a dead record?
 Freshness has to be judged on the SIRI RecordedAtTime, not on when we
 ingested the row: a stale record is re-served to us every 60 seconds and so
 always looks new. Vehicles with no recorded_at at all (pre-patch rows, and
-operators that omit it) are let through -- the five-minute ingest window is
-the only freshness signal available for those.
+operators that omit it) are let through -- the ingest window
+(FRESHNESS_MINUTES) is the only freshness signal available for those.
 
 **Arguments**:
 

@@ -1,0 +1,684 @@
+version: 2
+
+# Unit tests for segmentation's break conditions (#117, replaced by #119). Each
+# case is one vehicle on one line, given as the pings stg_bods__vehicle_pings
+# would hand over, and asserts only which journey each ping lands in
+# (journey_key is '<operator>|<bus_id>#<epoch_ms of the journey's first ping>').
+#
+# Every scenario comes as a PAIR: once with repeat rows (a repeat being the
+# previous row's position at the next 3-minute bucket, what the feed re-sends
+# for a bus that has not moved) and once with them dropped, as the ingestor
+# will write it (#115). Both must give the same journey_key for every ping the
+# repeat-dropped variant still has. The expected splits are the ones the
+# pre-#119 rule gives on the with-repeats variant.
+#
+# Movement is 0.009 degrees of latitude per 3-minute bucket, about 1 km
+# (20 km/h): well clear of both the 500 m "standing" test and the 120 km/h
+# ceiling. The last pair (#122) is on int_journeys_shaped_and_directed. Run
+# with `dbt test --select "int_pings_segmented_to_journeys,test_type:unit"
+# "int_journeys_shaped_and_directed,test_type:unit"` (dbt needs the models'
+# parents built first, so in a fresh sandbox `dbt run` or `dbt build --empty`
+# comes before it).
+
+unit_tests:
+
+  # 1. Terminus layover: standing 12 minutes (10:06 to 10:18), then moving.
+  #    Split at the first moving ping, 10:21.
+
+  - name: segmentation_splits_a_layover_with_repeats
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:12:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:15:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:18:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:21:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:24:00', lat: 51.000, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:09:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:12:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:15:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:18:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:21:00', journey_key: 'OPA|1#1796034060000'}
+        - {ping_ts: '2026-11-30 10:24:00', journey_key: 'OPA|1#1796034060000'}
+
+  - name: segmentation_splits_a_layover_with_repeats_dropped
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:21:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:24:00', lat: 51.000, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:21:00', journey_key: 'OPA|1#1796034060000'}
+        - {ping_ts: '2026-11-30 10:24:00', journey_key: 'OPA|1#1796034060000'}
+
+  # 2. A new report at the stand just before pull-away (the #117 case): the
+  #    bus stands from 10:09, reports afresh at 10:21 about 55 m away, and
+  #    moves at 10:24. Split at 10:24, not at the stand report.
+
+  - name: segmentation_splits_at_pull_away_after_a_stand_report_with_repeats
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:12:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:15:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:18:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:21:00', lat: 51.0275, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:24:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:27:00', lat: 51.009, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:09:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:12:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:15:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:18:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:21:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:24:00', journey_key: 'OPA|1#1796034240000'}
+        - {ping_ts: '2026-11-30 10:27:00', journey_key: 'OPA|1#1796034240000'}
+
+  - name: segmentation_splits_at_pull_away_after_a_stand_report_with_repeats_dropped
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:21:00', lat: 51.0275, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:24:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:27:00', lat: 51.009, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:09:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:21:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:24:00', journey_key: 'OPA|1#1796034240000'}
+        - {ping_ts: '2026-11-30 10:27:00', journey_key: 'OPA|1#1796034240000'}
+
+  # 3. A 9-minute standstill (10:06 to 10:15), then moving. Split at 10:18.
+
+  - name: segmentation_splits_a_9_minute_standstill_with_repeats
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:12:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:15:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:18:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:21:00', lat: 51.036, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:09:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:12:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:15:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:18:00', journey_key: 'OPA|1#1796033880000'}
+        - {ping_ts: '2026-11-30 10:21:00', journey_key: 'OPA|1#1796033880000'}
+
+  - name: segmentation_splits_a_9_minute_standstill_with_repeats_dropped
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:18:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:21:00', lat: 51.036, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:18:00', journey_key: 'OPA|1#1796033880000'}
+        - {ping_ts: '2026-11-30 10:21:00', journey_key: 'OPA|1#1796033880000'}
+
+  # 4. The #118 York crawl (FYOR|FYOR-63656): under 500 m over 9 minutes
+  #    (10:06 to 10:15), one bucket of it (10:12) a repeat, then pulling away.
+  #    Split at 10:18 in both.
+
+  - name: segmentation_splits_a_crawl_with_repeats
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.0000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.0090, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.0180, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.0195, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:12:00', lat: 51.0195, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:15:00', lat: 51.0210, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:18:00', lat: 51.0300, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:21:00', lat: 51.0390, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:09:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:12:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:15:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:18:00', journey_key: 'OPA|1#1796033880000'}
+        - {ping_ts: '2026-11-30 10:21:00', journey_key: 'OPA|1#1796033880000'}
+
+  - name: segmentation_splits_a_crawl_with_repeats_dropped
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.0000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.0090, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.0180, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.0195, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:15:00', lat: 51.0210, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:18:00', lat: 51.0300, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:21:00', lat: 51.0390, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:09:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:15:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:18:00', journey_key: 'OPA|1#1796033880000'}
+        - {ping_ts: '2026-11-30 10:21:00', journey_key: 'OPA|1#1796033880000'}
+
+  # 5. A 6-minute stop (10:06 to 10:12), then moving. No split.
+
+  - name: segmentation_keeps_a_6_minute_stop_with_repeats
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:12:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:15:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:18:00', lat: 51.036, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:09:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:12:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:15:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:18:00', journey_key: 'OPA|1#1796032800000'}
+
+  - name: segmentation_keeps_a_6_minute_stop_with_repeats_dropped
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:15:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:18:00', lat: 51.036, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:15:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:18:00', journey_key: 'OPA|1#1796032800000'}
+
+  # 6. A gap over 20 minutes (condition 2): one repeat bucket at 10:09,
+  #    nothing until 10:33, moving on both sides and 1 km apart across the
+  #    gap (condition 2 needs 500 m, #121). Split at 10:33.
+
+  - name: segmentation_splits_a_gap_over_20_minutes_with_repeats
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:33:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:36:00', lat: 51.036, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:09:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:33:00', journey_key: 'OPA|1#1796034780000'}
+        - {ping_ts: '2026-11-30 10:36:00', journey_key: 'OPA|1#1796034780000'}
+
+  - name: segmentation_splits_a_gap_over_20_minutes_with_repeats_dropped
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:33:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:36:00', lat: 51.036, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:33:00', journey_key: 'OPA|1#1796034780000'}
+        - {ping_ts: '2026-11-30 10:36:00', journey_key: 'OPA|1#1796034780000'}
+
+  # 7. A stand report after 15 minutes of silence, then the pull-away: the bus
+  #    stands from 10:09, sends nothing new until a report about 55 m away at
+  #    10:24, and moves at 10:30. Split at 10:30. Without repeats the last
+  #    report before the stand report is 15 minutes back from it, so as-of
+  #    must look back as far as the feed is silent (unbounded), not 20 minutes.
+
+  - name: segmentation_splits_at_pull_away_after_a_late_stand_report_with_repeats
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:12:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:15:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:18:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:21:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:24:00', lat: 51.0275, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:27:00', lat: 51.0275, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:30:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:33:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:36:00', lat: 51.000, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:09:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:12:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:15:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:18:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:21:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:24:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:27:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:30:00', journey_key: 'OPA|1#1796034600000'}
+        - {ping_ts: '2026-11-30 10:33:00', journey_key: 'OPA|1#1796034600000'}
+        - {ping_ts: '2026-11-30 10:36:00', journey_key: 'OPA|1#1796034600000'}
+
+  - name: segmentation_splits_at_pull_away_after_a_late_stand_report_with_repeats_dropped
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:24:00', lat: 51.0275, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:30:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:33:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:36:00', lat: 51.000, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:09:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:24:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:30:00', journey_key: 'OPA|1#1796034600000'}
+        - {ping_ts: '2026-11-30 10:33:00', journey_key: 'OPA|1#1796034600000'}
+        - {ping_ts: '2026-11-30 10:36:00', journey_key: 'OPA|1#1796034600000'}
+
+  # 8. Silent over 20 minutes on the stand, then a stand report, then a move:
+  #    the bus stands from 10:09, reports about 55 m away at 10:33 (24 minutes
+  #    later) and moves at 10:36. Split at 10:36, not at the stand report: the
+  #    gap split (condition 2) needs 500 m of movement across the gap.
+
+  - name: segmentation_splits_at_pull_away_after_a_silent_stand_over_20_minutes_with_repeats
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:12:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:15:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:18:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:21:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:24:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:27:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:30:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:33:00', lat: 51.0275, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:36:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:39:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:42:00', lat: 51.000, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:09:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:12:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:15:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:18:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:21:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:24:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:27:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:30:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:33:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:36:00', journey_key: 'OPA|1#1796034960000'}
+        - {ping_ts: '2026-11-30 10:39:00', journey_key: 'OPA|1#1796034960000'}
+        - {ping_ts: '2026-11-30 10:42:00', journey_key: 'OPA|1#1796034960000'}
+
+  - name: segmentation_splits_at_pull_away_after_a_silent_stand_over_20_minutes_with_repeats_dropped
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:33:00', lat: 51.0275, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:36:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:39:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:42:00', lat: 51.000, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:09:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:33:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:36:00', journey_key: 'OPA|1#1796034960000'}
+        - {ping_ts: '2026-11-30 10:39:00', journey_key: 'OPA|1#1796034960000'}
+        - {ping_ts: '2026-11-30 10:42:00', journey_key: 'OPA|1#1796034960000'}
+
+  # 9. Silent for 25 hours at one place, then away: the bus parks at 09:06 on
+  #    the 28th and its next report is at 10:06 on the 29th, from the same
+  #    spot. Split at the return ping (condition 2): the as-of lookback stops
+  #    at 23 hours (the shortest local day), and BODS serves a report for up
+  #    to about 24 hours, so no repeat can bridge such a gap. A silence has no
+  #    repeat rows to drop, so this case and the next two have no "_dropped"
+  #    twin.
+
+  - name: segmentation_splits_at_the_return_ping_after_a_25_hour_silence_at_one_place
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-28 09:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-28 09:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-28 09:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-29 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-29 10:09:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-29 10:12:00', lat: 51.036, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-28 09:00:00', journey_key: 'OPA|1#1795856400000'}
+        - {ping_ts: '2026-11-28 09:03:00', journey_key: 'OPA|1#1795856400000'}
+        - {ping_ts: '2026-11-28 09:06:00', journey_key: 'OPA|1#1795856400000'}
+        - {ping_ts: '2026-11-29 10:06:00', journey_key: 'OPA|1#1795946760000'}
+        - {ping_ts: '2026-11-29 10:09:00', journey_key: 'OPA|1#1795946760000'}
+        - {ping_ts: '2026-11-29 10:12:00', journey_key: 'OPA|1#1795946760000'}
+
+  #    The same after 23.5 hours (back at 08:36 on the 29th): between the
+  #    23-hour lookback and 24 hours. The gap split and the lookback share one
+  #    bound, so a silence there cannot fall between them and be glued.
+
+  - name: segmentation_splits_at_the_return_ping_after_a_23_and_a_half_hour_silence_at_one_place
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-28 09:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-28 09:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-28 09:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-29 08:36:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-29 08:39:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-29 08:42:00', lat: 51.036, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-28 09:00:00', journey_key: 'OPA|1#1795856400000'}
+        - {ping_ts: '2026-11-28 09:03:00', journey_key: 'OPA|1#1795856400000'}
+        - {ping_ts: '2026-11-28 09:06:00', journey_key: 'OPA|1#1795856400000'}
+        - {ping_ts: '2026-11-29 08:36:00', journey_key: 'OPA|1#1795941360000'}
+        - {ping_ts: '2026-11-29 08:39:00', journey_key: 'OPA|1#1795941360000'}
+        - {ping_ts: '2026-11-29 08:42:00', journey_key: 'OPA|1#1795941360000'}
+
+  # 10. Silent for 2 hours at one place, then away: parks at 10:06, reports
+  #     from the same spot at 12:06, moves at 12:09. No split at the return
+  #     ping (under 23 hours and no movement across the gap); the split is
+  #     at the pull-away, 12:09 (condition 5).
+
+  - name: segmentation_keeps_the_return_ping_after_a_2_hour_silence_at_one_place
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 12:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 12:09:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 12:12:00', lat: 51.036, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:03:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 10:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 12:06:00', journey_key: 'OPA|1#1796032800000'}
+        - {ping_ts: '2026-11-30 12:09:00', journey_key: 'OPA|1#1796040540000'}
+        - {ping_ts: '2026-11-30 12:12:00', journey_key: 'OPA|1#1796040540000'}
+
+  # 11. Full refresh and incremental run agree on journey_key. The bus stands
+  #     at the depot from 20:06 on Friday the 27th, is silent all Saturday,
+  #     reports from the depot at 06:00 and 06:03 on Sunday the 29th and pulls
+  #     away at 06:06. The table's newest date is the 30th, so an incremental
+  #     run reads from the 28th and never sees Friday. With an unbounded as-of
+  #     lookback the full refresh saw Friday's standing and split at 06:06,
+  #     while the incremental run started the journey at 06:00. With the
+  #     23-hour bound both start it at 06:00 (condition 2 on the full refresh,
+  #     the first ping read on the incremental run).
+
+  - name: segmentation_full_refresh_keys_a_return_after_a_silent_day
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows: &silent_day_rows
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-27 20:00:00', ping_local_date: '2026-11-27', lat: 51.000, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-27 20:03:00', ping_local_date: '2026-11-27', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-27 20:06:00', ping_local_date: '2026-11-27', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-27 20:09:00', ping_local_date: '2026-11-27', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-27 20:12:00', ping_local_date: '2026-11-27', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-27 20:15:00', ping_local_date: '2026-11-27', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-27 20:18:00', ping_local_date: '2026-11-27', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-29 06:00:00', ping_local_date: '2026-11-29', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-29 06:03:00', ping_local_date: '2026-11-29', lat: 51.0181, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-29 06:06:00', ping_local_date: '2026-11-29', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-29 06:09:00', ping_local_date: '2026-11-29', lat: 51.036, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-27 20:00:00', journey_key: 'OPA|1#1795809600000'}
+        - {ping_ts: '2026-11-27 20:03:00', journey_key: 'OPA|1#1795809600000'}
+        - {ping_ts: '2026-11-27 20:06:00', journey_key: 'OPA|1#1795809600000'}
+        - {ping_ts: '2026-11-27 20:09:00', journey_key: 'OPA|1#1795809600000'}
+        - {ping_ts: '2026-11-27 20:12:00', journey_key: 'OPA|1#1795809600000'}
+        - {ping_ts: '2026-11-27 20:15:00', journey_key: 'OPA|1#1795809600000'}
+        - {ping_ts: '2026-11-27 20:18:00', journey_key: 'OPA|1#1795809600000'}
+        - {ping_ts: '2026-11-29 06:00:00', journey_key: 'OPA|1#1795932000000'}
+        - {ping_ts: '2026-11-29 06:03:00', journey_key: 'OPA|1#1795932000000'}
+        - {ping_ts: '2026-11-29 06:06:00', journey_key: 'OPA|1#1795932000000'}
+        - {ping_ts: '2026-11-29 06:09:00', journey_key: 'OPA|1#1795932000000'}
+
+  - name: segmentation_incremental_run_keys_a_return_after_a_silent_day
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: true
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows: *silent_day_rows
+      - input: this
+        rows:
+          - {ping_local_date: '2026-11-30'}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-29 06:00:00', journey_key: 'OPA|1#1795932000000'}
+        - {ping_ts: '2026-11-29 06:03:00', journey_key: 'OPA|1#1795932000000'}
+        - {ping_ts: '2026-11-29 06:06:00', journey_key: 'OPA|1#1795932000000'}
+        - {ping_ts: '2026-11-29 06:09:00', journey_key: 'OPA|1#1795932000000'}
+
+  # Surviving journeys (#122). A journey survives into
+  # int_journeys_shaped_and_directed by how long it ran, not by how many
+  # pings it has: a repeat never moves, so dropping repeats leaves the
+  # trimmed span (first to last moving ping) as it was but can take the ping
+  # count below 5. Here a 15-minute journey (moving from 10:00 to 10:15)
+  # waits twice, so the feed re-sends 10:03 at 10:06 and 10:09 at 10:12:
+  # 6 pings in the span with repeats, 4 without. It survives both ways.
+  # Bus 2, parked all morning, only keeps the data running past 10:15, so the
+  # journey's end is witnessed rather than cut by the edge of the data.
+
+  - name: journeys_keep_a_15_minute_journey_with_repeats
+    model: int_journeys_shaped_and_directed
+    given:
+      - input: ref('int_pings_segmented_to_journeys')
+        rows:
+          - &coverage_0950 {journey_key: 'OPA|2#1796032200000', operator: OPA, bus_id: '2', line: '20', ping_ts: '2026-11-30 09:50:00', lat: 51.5, lon: -1.0, cum_km: 0.0, ping_seq: 1}
+          - &coverage_1000 {journey_key: 'OPA|2#1796032200000', operator: OPA, bus_id: '2', line: '20', ping_ts: '2026-11-30 10:00:00', lat: 51.5, lon: -1.0, cum_km: 0.0, ping_seq: 2}
+          - &coverage_1010 {journey_key: 'OPA|2#1796032200000', operator: OPA, bus_id: '2', line: '20', ping_ts: '2026-11-30 10:10:00', lat: 51.5, lon: -1.0, cum_km: 0.0, ping_seq: 3}
+          - &coverage_1020 {journey_key: 'OPA|2#1796032200000', operator: OPA, bus_id: '2', line: '20', ping_ts: '2026-11-30 10:20:00', lat: 51.5, lon: -1.0, cum_km: 0.0, ping_seq: 4}
+          - &coverage_1030 {journey_key: 'OPA|2#1796032200000', operator: OPA, bus_id: '2', line: '20', ping_ts: '2026-11-30 10:30:00', lat: 51.5, lon: -1.0, cum_km: 0.0, ping_seq: 5}
+          - &coverage_1040 {journey_key: 'OPA|2#1796032200000', operator: OPA, bus_id: '2', line: '20', ping_ts: '2026-11-30 10:40:00', lat: 51.5, lon: -1.0, cum_km: 0.0, ping_seq: 6}
+          - &coverage_1050 {journey_key: 'OPA|2#1796032200000', operator: OPA, bus_id: '2', line: '20', ping_ts: '2026-11-30 10:50:00', lat: 51.5, lon: -1.0, cum_km: 0.0, ping_seq: 7}
+          - &coverage_1100 {journey_key: 'OPA|2#1796032200000', operator: OPA, bus_id: '2', line: '20', ping_ts: '2026-11-30 11:00:00', lat: 51.5, lon: -1.0, cum_km: 0.0, ping_seq: 8}
+          - {journey_key: 'OPA|1#1796032620000', operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 09:57:00', lat: 51.000, lon: -1.0, cum_km: 0.0, ping_seq: 1, first_moving_seq: 2, last_moving_seq: 7}
+          - {journey_key: 'OPA|1#1796032620000', operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.009, lon: -1.0, cum_km: 1.0, ping_seq: 2, first_moving_seq: 2, last_moving_seq: 7}
+          - {journey_key: 'OPA|1#1796032620000', operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.018, lon: -1.0, cum_km: 2.0, ping_seq: 3, first_moving_seq: 2, last_moving_seq: 7}
+          - {journey_key: 'OPA|1#1796032620000', operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0, cum_km: 2.0, ping_seq: 4, first_moving_seq: 2, last_moving_seq: 7}
+          - {journey_key: 'OPA|1#1796032620000', operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.027, lon: -1.0, cum_km: 3.0, ping_seq: 5, first_moving_seq: 2, last_moving_seq: 7}
+          - {journey_key: 'OPA|1#1796032620000', operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:12:00', lat: 51.027, lon: -1.0, cum_km: 3.0, ping_seq: 6, first_moving_seq: 2, last_moving_seq: 7}
+          - {journey_key: 'OPA|1#1796032620000', operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:15:00', lat: 51.036, lon: -1.0, cum_km: 4.0, ping_seq: 7, first_moving_seq: 2, last_moving_seq: 7}
+    expect:
+      rows:
+        - {journey_key: 'OPA|1#1796032620000', n_pings: 6, duration_secs: 900}
+
+  - name: journeys_keep_a_15_minute_journey_with_repeats_dropped
+    model: int_journeys_shaped_and_directed
+    given:
+      - input: ref('int_pings_segmented_to_journeys')
+        rows:
+          - *coverage_0950
+          - *coverage_1000
+          - *coverage_1010
+          - *coverage_1020
+          - *coverage_1030
+          - *coverage_1040
+          - *coverage_1050
+          - *coverage_1100
+          - {journey_key: 'OPA|1#1796032620000', operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 09:57:00', lat: 51.000, lon: -1.0, cum_km: 0.0, ping_seq: 1, first_moving_seq: 2, last_moving_seq: 5}
+          - {journey_key: 'OPA|1#1796032620000', operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.009, lon: -1.0, cum_km: 1.0, ping_seq: 2, first_moving_seq: 2, last_moving_seq: 5}
+          - {journey_key: 'OPA|1#1796032620000', operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.018, lon: -1.0, cum_km: 2.0, ping_seq: 3, first_moving_seq: 2, last_moving_seq: 5}
+          - {journey_key: 'OPA|1#1796032620000', operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.027, lon: -1.0, cum_km: 3.0, ping_seq: 4, first_moving_seq: 2, last_moving_seq: 5}
+          - {journey_key: 'OPA|1#1796032620000', operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:15:00', lat: 51.036, lon: -1.0, cum_km: 4.0, ping_seq: 5, first_moving_seq: 2, last_moving_seq: 5}
+    expect:
+      rows:
+        - {journey_key: 'OPA|1#1796032620000', n_pings: 4, duration_secs: 900}

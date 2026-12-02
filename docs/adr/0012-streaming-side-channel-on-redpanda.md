@@ -45,7 +45,8 @@ is shared: QuestDB, OSRM and the nightly build already compete for its RAM.
 5. **Publish time, not record time** (amended 2026-11-30). The shadow table
    `bus_positions_stream` uses the Kafka record's time as its designated
    timestamp, with `DEDUP UPSERT KEYS(timestamp, operator, bus_id)`. It keeps one
-   row per poll, like the live table, and the record time (SIRI RecordedAtTime)
+   row per published report, like the live table (one per new report since
+   [ADR-0014](0014-write-each-position-report-once.md), one per poll before), and the record time (SIRI RecordedAtTime)
    stays in `recorded_at`. A replayed record carries the same timestamp and offset, so
    it overwrites its row: at-least-once delivery into an idempotent sink. The
    original decision stamped rows with the record time, so that a republished
