@@ -2,6 +2,7 @@
 
 **Status:** Executed 2026-09-18. Its cost to the archive is irreversible and was judged a mistake by the owner (2026-09-19). Archive format superseded by [ADR-0007](0007-parquet-archive.md).
 **Date:** 2026-09-18
+**Note (2026-12-02):** row counts here predate [ADR-0014](0014-write-each-position-report-once.md): `bus_positions` then repeated every vehicle's last report on every poll, about 47% of a day's rows. It now holds each report once.
 **Related:** [docs/ROADMAP.md 1.10.0](../ROADMAP.md), [ADR-0007](0007-parquet-archive.md), `ops/incident.py`, `archiver/archive.py`, `contracts/bus-positions.odcs.yaml`
 
 ## Read this first

@@ -21,11 +21,12 @@ tags: ['transit', 'bus', 'realtime', 'questdb', 'siri-vm']
 description:
   purpose: >-
     Raw vehicle position and journey records for buses across mainland Great
-    Britain, one row per vehicle per feed poll, appended every 60 seconds and
-    retained as a time series.
+    Britain, one row per new Position report (ADR-0014: a vehicle's report is
+    written on the 60-second poll that first sees it, never again), retained as
+    a time series. Days before ADR-0014 repeat each report once per poll.
   usage: >-
     Two consumers with different needs. The API reads only the newest row per
-    vehicle within a five-minute window. dbt extracts a rolling 4-day window
+    vehicle within a ten-minute window. dbt extracts a rolling 4-day window
     (EXTRACT_DAYS), downsampled to one row per vehicle and line per three-minute
     bucket, grouped by (bus_id, operator, line) so that vehicles of different
     operators sharing a bus_id are never merged, and carrying recorded_at; it
@@ -67,14 +68,14 @@ schema:
     physicalType: table
     businessName: Live vehicle positions
     description: Append-only time series of SIRI-VM VehicleActivity records.
-    dataGranularityDescription: One row per vehicle per poll, roughly every 30 seconds per vehicle.
+    dataGranularityDescription: One row per new Position report (vehicle plus recorded_at), roughly every 30 seconds per reporting vehicle.
     quality:
       - id: positions_ingest_is_live
         type: sql
         dimension: timeliness
         severity: error
         businessImpact: operational
-        description: The ingestor should land several thousand vehicles per poll. Silence means it has died or the API key has lapsed.
+        description: The ingestor should land thousands of new reports. Silence means it has died or the API key has lapsed.
         query: |
           SELECT count() FROM {object}
         mustBeGreaterThan: 1000
@@ -122,9 +123,11 @@ schema:
         partitioned: true
         partitionKeyPosition: 1
         description: >-
-          When WE wrote the row, not when the position was measured. Designated
-          timestamp, partitioned by day. Useless as a freshness signal because a
-          replayed dead record gets a fresh one every poll.
+          When WE wrote the row, not when the position was measured: since
+          ADR-0014 the time the ingestor first saw the report. Designated
+          timestamp, partitioned by day. Rows before ADR-0014 were rewritten every
+          poll, so a replayed dead record got a fresh one; judge freshness on
+          recorded_at.
       - id: pos_recorded_at
         name: recorded_at
         businessName: Position measured at

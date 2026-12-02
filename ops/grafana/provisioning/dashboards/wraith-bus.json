@@ -65,7 +65,7 @@
     {
       "type": "stat",
       "title": "Buses tracked (5 min)",
-      "description": "Distinct bus_id seen in the last five minutes, GB-wide. bus_id is the real per-vehicle identity here -- vehicle_id was checked and found 100% null across a 31M-row sample.",
+      "description": "Distinct bus_id with a new Position report in the last five minutes, GB-wide: vehicles actually reporting, not everything the feed still serves (ADR-0014). bus_id is the real per-vehicle identity here -- vehicle_id was checked and found 100% null across a 31M-row sample.",
       "gridPos": { "h": 4, "w": 5, "x": 4, "y": 1 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
       "targets": [
@@ -99,7 +99,7 @@
     {
       "type": "stat",
       "title": "Positions ingested (1 h)",
-      "description": "Rows written to bus_positions in the last hour. Expect a pronounced daily shape: this drops off overnight because the buses stop, not because the pipeline did.",
+      "description": "New Position reports written to bus_positions in the last hour (each report once, ADR-0014). Expect a pronounced daily shape: this drops off overnight because the buses stop, not because the pipeline did.",
       "gridPos": { "h": 4, "w": 5, "x": 9, "y": 1 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
       "targets": [
@@ -223,7 +223,7 @@
     {
       "type": "timeseries",
       "title": "Positions per hour",
-      "description": "QuestDB SAMPLE BY 1h over the dashboard's time range. The overnight trough is the real service pattern, not an outage.",
+      "description": "New Position reports per hour (QuestDB SAMPLE BY 1h) over the dashboard's time range. Hours before the ADR-0014 release count every poll's repeats too, so they read higher, most of all overnight. The overnight trough is the real service pattern, not an outage.",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
       "targets": [
@@ -264,7 +264,7 @@
     {
       "type": "timeseries",
       "title": "Distinct buses tracked",
-      "description": "count_distinct(bus_id) in 15-minute buckets. Compare against positions per hour: if positions hold up while distinct buses collapse, the feed is repeating a shrinking fleet rather than going quiet.",
+      "description": "count_distinct(bus_id) with a new report in each 15-minute bucket: reporting vehicles (ADR-0014). Compare against positions per hour: a vehicle sending fewer reports shows as positions falling faster than buses.",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
       "targets": [

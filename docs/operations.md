@@ -197,7 +197,8 @@ REPLAY=1 ./build.sh         # disable the incremental models' retention post-hoo
 and rewrites `>= max(this) - 1 day`. On a `DATE` both are inclusive and `max` is
 the previous night's date, so a run reads the three dates around it and rewrites
 the newest two, about 27.5 million and 16.4 million rows (it was 40.9 and 27.5
-million before 2026-09-20, five dates and four). Two consequences to know. Late
+million before 2026-09-20, five dates and four; both counts predate ADR-0014, which
+writes each report once, about 47% fewer rows a day). Two consequences to know. Late
 data for a date older than that is not re-segmented nightly: when it is suspected
 (a backfill, or a restored day) run `FULL_REFRESH=1 ./build.sh` as above, the
 slow path that recomputes every date in the window. Since ADR-0010 that reaches
@@ -998,7 +999,7 @@ The **shadow sink** is the `stream-consumer` service (`ingestor/consume.py`, con
 `ghost-stream-consumer`, 256m), in consumer group `bus-positions-shadow-sink`. It creates
 `bus_positions_stream` by DDL before consuming (the live table's columns, WAL,
 `DEDUP UPSERT KEYS(timestamp, operator, bus_id)`, designated timestamp = the publish second plus the offset as micros,
-`TTL 1 DAY`, about 2.5 GB a day, because the archiver only moves `bus_positions`), then loops: poll up to 500
+`TTL 1 DAY`, about 2.5 GB a day before ADR-0014 and about half that since, because the archiver only moves `bus_positions`), then loops: poll up to 500
 records, decode through the registry, one ILP write, and commit only once QuestDB has
 accepted it. QuestDB or the registry away: the same batch is retried with backoff (1 s
 doubling to 30 s), nothing committed. A record that can never be processed becomes a
@@ -1027,7 +1028,8 @@ on the DLQ topic and QuestDB has its row; if either is away, the batch retries. 
 docker exec -it ghost-redpanda rpk topic consume bus-positions-dlq -n 5 --format '%h %k\n'
 ```
 
-**Shadow vs live.** Both tables keep one row per poll: the live one at receive time, the
+**Shadow vs live.** Both tables keep one row per new Position report (ADR-0014; older days
+repeat each report once per poll): the live one at the time the ingestor first saw it, the
 shadow at publish time (the Kafka record's second, plus the offset as micros so stamps never tie; the report's own time is in
 `recorded_at`). So the comparison is per hour of record time, distinct
 `(operator, bus_id, recorded_at)` on each side, over the last full hours ending 10 minutes

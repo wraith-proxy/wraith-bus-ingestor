@@ -77,7 +77,8 @@ SHADOW_COLUMNS = (
 # Stricter than the live table's (bus_id, timestamp): bus ids repeat across operators.
 DEDUP_KEYS = ("timestamp", "operator", "bus_id")
 # The archiver only moves bus_positions, so the shadow bounds itself on the SSD. It only
-# exists to compare recent hours, and at one row per poll it grows ~2.5 GB a day, so it
+# exists to compare recent hours, and it grows ~2.5 GB a day (one row per poll; roughly
+# half that since ADR-0014 writes each report once), so it
 # keeps 1 day (with DAY partitions, up to two partitions: today and yesterday).
 SHADOW_TTL = "1 DAY"
 

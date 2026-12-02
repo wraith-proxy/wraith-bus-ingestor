@@ -527,35 +527,64 @@ seconds to a poll. It is a no-op when KAFKA_BOOTSTRAP is unset. A row the
 stream cannot serialise becomes a produce-stage dead letter
 (ingestor/deadletter.py); the direct write is unaffected.
 
+Each Position report is written once (ADR-0014): a vehicle (operator plus bus
+id) still carrying the recorded_at it had in the previous poll is a repeat and
+is dropped before both the QuestDB write and the publish. The last-seen state
+is the previous feed only, held in main(), so a restart needs no persisted
+state and no read from QuestDB. A vehicle that leaves the feed and returns with
+the same recorded_at is written again.
+
 Environment:
     BODS_API_KEY: BODS API key (required).
     QUESTDB_URL: QuestDB HTTP base URL (required).
     KAFKA_BOOTSTRAP, SCHEMA_REGISTRY_URL, STREAM_TOPIC: see ingestor/stream.py.
     STREAM_DLQ_TOPIC, STREAM_DLQ_TABLE: see ingestor/deadletter.py.
 
+<a id="ingest.fresh"></a>
+
+### fresh
+
+```python
+def fresh(rows, seen)
+```
+
+Split a poll's rows into new reports, dropping repeats of the previous poll.
+
+**Arguments**:
+
+- `rows` - This poll's Position report rows.
+- `seen` - The previous poll's state: record key to recorded_at.
+  
+
+**Returns**:
+
+  (new rows, number of repeats dropped, this poll's state). The state covers every
+  vehicle in this feed that carries a recorded_at; a row without one is always new.
+
 <a id="ingest.ingest"></a>
 
 ### ingest
 
 ```python
-def ingest(publisher)
+def ingest(publisher, seen)
 ```
 
-Poll the feed once and return whether it succeeded.
-
-Returns True on success (an empty feed still counts), False on a
-failure that should count toward the backoff in main().
+Poll the feed once, writing only the reports new since the previous poll.
 
 **Arguments**:
 
-- `publisher` - Stream publisher (stream.Publisher), handed the rows only
+- `publisher` - Stream publisher (stream.Publisher), handed the new rows only
   after the QuestDB post, so it can never fail or reorder that write
   (at worst it adds a few seconds to the poll).
+- `seen` - The last-seen state the previous call returned ({} on the first poll).
   
 
 **Returns**:
 
-  True when the poll succeeded, False when it failed.
+  (succeeded, state for the next poll). succeeded is True on success (an empty or
+  unchanged feed still counts), False on a failure that should count toward the
+  backoff in main(). The state advances only when the new rows reached QuestDB
+  (or there were none), so a failed post is retried on the next poll.
 
 <a id="ingest.main"></a>
 
