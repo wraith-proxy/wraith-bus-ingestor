@@ -185,6 +185,43 @@ def test_without_the_stream_extra_the_ingestor_imports_and_polls_as_before():
     assert r.returncode == 0, r.stderr
 
 
+def test_a_failed_fetch_never_logs_the_api_key():
+    """The key rides in the feed URL, and a failed fetch's traceback quotes that URL (#132).
+
+    A subprocess, because ingest configures the root logger on import and pytest's own
+    handlers would make that a no-op in-process.
+    """
+    script = textwrap.dedent(
+        """
+        import ingest
+
+        class Unreachable:
+            def get(self, url, timeout):
+                raise ConnectionError(f"Max retries exceeded with url: {url}")
+
+        ingest.requests = Unreachable()
+        assert ingest.ingest(ingest.Publisher.from_env({}), {})[0] is False
+        """
+    )
+    env = dict(os.environ, BODS_API_KEY="k3y-in-the-url", QUESTDB_URL="http://questdb.invalid")
+    env.pop("KAFKA_BOOTSTRAP", None)
+    r = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=HERE,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert r.returncode == 0, r.stderr
+    assert "Ingest failed" in r.stdout
+    assert "Traceback (most recent call last)" in r.stdout
+    assert "ConnectionError: Max retries exceeded" in r.stdout
+    assert "api_key=***&boundingBox" in r.stdout
+    assert "k3y-in-the-url" not in r.stdout + r.stderr
+
+
 def test_the_image_ships_every_ingestor_module():
     """The Dockerfile names its modules (no wildcard), so a new one must be added there."""
     copy = next(

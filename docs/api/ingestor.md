@@ -540,6 +540,30 @@ Environment:
     KAFKA_BOOTSTRAP, SCHEMA_REGISTRY_URL, STREAM_TOPIC: see ingestor/stream.py.
     STREAM_DLQ_TOPIC, STREAM_DLQ_TABLE: see ingestor/deadletter.py.
 
+<a id="ingest.Redacting"></a>
+
+### Redacting
+
+```python
+class Redacting(logging.Formatter)
+```
+
+Formats as usual, then masks the BODS key wherever it appears.
+
+The key rides in the feed URL, and a failed fetch's traceback quotes that URL (`132`).
+Masked by value on the whole formatted line, so no library's way of printing the URL
+can get around it.
+
+<a id="ingest.Redacting.format"></a>
+
+#### format
+
+```python
+def format(record)
+```
+
+The usual line, traceback included, with every copy of the key as `***`.
+
 <a id="ingest.fresh"></a>
 
 ### fresh
