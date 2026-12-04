@@ -36,14 +36,28 @@ import requests
 from positions import NS, from_activity, record_key, to_ilp
 from stream import Publisher, quiet_http_logs
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(message)s",
-    stream=sys.stdout,
-)
+API_KEY = os.environ["BODS_API_KEY"]
+
+
+class Redacting(logging.Formatter):
+    """Formats as usual, then masks the BODS key wherever it appears.
+
+    The key rides in the feed URL, and a failed fetch's traceback quotes that URL (#132).
+    Masked by value on the whole formatted line, so no library's way of printing the URL
+    can get around it.
+    """
+
+    def format(self, record):
+        """The usual line, traceback included, with every copy of the key as `***`."""
+        text = super().format(record)
+        return text.replace(API_KEY, "***") if API_KEY else text
+
+
+_handler = logging.StreamHandler(sys.stdout)
+_handler.setFormatter(Redacting("%(asctime)s %(levelname)s %(message)s"))
+logging.basicConfig(level=logging.INFO, handlers=[_handler])
 quiet_http_logs()
 
-API_KEY = os.environ["BODS_API_KEY"]
 # Mainland Great Britain. Excludes Northern Ireland (not in BODS anyway),
 # Isle of Man and the Channel Islands (not part of the UK, not in BODS),
 # Orkney, Shetland, the Outer Hebrides and the Scillies (a rectangular bbox
