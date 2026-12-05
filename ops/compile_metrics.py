@@ -5,8 +5,8 @@
 
 Deterministic: sorted keys, no timestamps, no locale or hash-seed dependence.
 Only validly aggregable metrics compile: no percentile or median, and any metric over
-the eta_models rollup table must filter `operatorRef != '*'`. Marts have no time column,
-so no semantic model carries an agg_time_dimension (ticket #52). A composite primary
+the eta_models rollup table must filter `operatorRef <> '*' AND lineId <> '*'`. Marts have no
+time column, so no semantic model carries an agg_time_dimension (ticket #52). A composite primary
 key becomes one concatenated primary entity (the converter rejects composite keys).
 
 This module reads only the Ossie yaml and writes only the generated MetricFlow
@@ -30,9 +30,11 @@ ROLLUP_SOURCE = "marts.eta_models"
 PERCENTILE_RE = re.compile(r"percentile|median|\bp\d{2}|p\d{2}delay", re.I)
 EXPR_RE = re.compile(
     r"^\s*(SUM|COUNT|AVG|MIN|MAX)\(\s*(DISTINCT\s+)?(\w+)\.(\w+)\s*\)"
-    r"(?:\s+FILTER\s*\(\s*WHERE\s+(\w+)\.(\w+)\s*(!=|<>)\s*'\*'\s*\))?\s*$",
+    r"(?:\s+FILTER\s*\(\s*WHERE\s+(.+?)\s*\))?\s*$",
     re.I,
 )
+# One `Dataset.field <> '*'` condition; a FILTER is these joined by AND.
+COND_RE = re.compile(r"(\w+)\.(\w+)\s*(?:!=|<>)\s*'\*'", re.I)
 AGG = {"SUM": "sum", "COUNT": "count", "AVG": "average", "MIN": "min", "MAX": "max"}
 
 
@@ -49,21 +51,27 @@ def _parse(metric, datasets):
     m = EXPR_RE.match(sql)
     if not m:
         raise CompileError(f"{name}: unsupported expression {sql!r}")
-    agg, distinct, ds, fld, fds, ffld, _ = m.groups()
+    agg, distinct, ds, fld, flt = m.groups()
+    conds = COND_RE.findall(flt) if flt else []
+    if flt and "AND".join(COND_RE.sub("", flt).split()).upper() != "AND" * (len(conds) - 1):
+        raise CompileError(f"{name}: unsupported filter {flt!r}")
     if ds not in datasets or fld not in datasets[ds]["_fields"]:
         raise CompileError(f"{name}: expression names undeclared {ds}.{fld}")
     if not datasets[ds]["source"].startswith("marts."):
         raise CompileError(f"{name}: {ds} is not a mart, MetricFlow can only read marts")
-    if datasets[ds]["source"] == ROLLUP_SOURCE:
-        if not (fds == ds and ffld == "operatorRef"):
-            raise CompileError(
-                f"{name}: a metric over {ds} needs the real-operator filter (operatorRef != '*')"
-            )
-    elif fds:
+    for fds, ffld in conds:
         if fds != ds or ffld not in datasets[ds]["_fields"]:
             raise CompileError(f"{name}: filter names undeclared {fds}.{ffld}")
+    ffields = [f for _, f in conds]
+    if datasets[ds]["source"] == ROLLUP_SOURCE:
+        # Rollup rows are operator '*' or line '*' (ADR-0011 item 6): both are filtered.
+        for need in ("operatorRef", "lineId"):
+            if need not in ffields:
+                raise CompileError(
+                    f"{name}: a metric over {ds} needs the real-Line filter ({need} <> '*')"
+                )
     agg_name = "count_distinct" if distinct else AGG[agg.upper()]
-    return name, ds, fld, agg_name, ffld if fds else None
+    return name, ds, fld, agg_name, ffields
 
 
 def compile_model(model):
@@ -115,7 +123,7 @@ def compile_model(model):
             }
         )
     metrics = []
-    for name, ds, fld, agg, ffld in sorted(parsed):
+    for name, ds, fld, agg, ffields in sorted(parsed):
         table = datasets[ds]["source"].partition(".")[2]
         m = {
             "name": name,
@@ -126,9 +134,11 @@ def compile_model(model):
             ),
             "type_params": {"measure": name},
         }
-        if ffld:
-            col = datasets[ds]["_fields"][ffld]["expression"]["sql"]
-            m["filter"] = f"{{{{ Dimension('{table}_key__{col}') }}}} != '*'"
+        if ffields:
+            cols = [datasets[ds]["_fields"][f]["expression"]["sql"] for f in ffields]
+            m["filter"] = " and ".join(
+                f"{{{{ Dimension('{table}_key__{c}') }}}} <> '*'" for c in cols
+            )
         metrics.append(m)
     doc = {"version": 2, "semantic_models": sems, "metrics": metrics}
     return HEADER + yaml.safe_dump(doc, sort_keys=True, default_flow_style=False, width=100)

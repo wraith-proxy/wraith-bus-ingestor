@@ -8,15 +8,15 @@ models:
 
       There is no model artefact to ship and no Python at inference time -- the
       coefficients ARE the table, and Flask predicts with one multiply and one
-      add. Eleven grains are emitted, each refitted at its own width rather
+      add. Nine grains are emitted, each refitted at its own width rather
       than averaged from the finer rows -- pooled from the per-day sufficient
       statistics in int_eta_daily_stats over the last history_days() days,
       which gives the line a fit over the raw pings would, to rounding
-      (ADR-0010): five operator-specific grains
-      (operator joined the key 2026-09-12, since a line number alone is not a
-      route) fall back to the original six line-only
-      grains, from (operator, line, direction, band) all the way down to
-      ('*', '*', '*', '*', '*'), and are guaranteed a hit.
+      (ADR-0010): five per-Line grains, from (operator, line, direction, day
+      type, band) down to (operator, line), fall back to three operator-wide
+      grains (all of one Operator's Lines) and finally to
+      ('*', '*', '*', '*', '*'), which is guaranteed a hit. A fallback never
+      pools across Operators before that last row (ADR-0015).
 
       A grain is only published if it has at least 200 observations, a positive
       slope, and an implied mean speed between 3 and 90 km/h. A grain that fails
@@ -25,14 +25,13 @@ models:
     columns:
       - name: operator
         description: >
-          National Operator Code, or '*' for a fit pooled across every
-          operator. Part of the primary key. Null in the source feed before
-          2026-09-12, so every pre-patch ping can only ever feed the '*' rows
-          -- there is no operator-specific rung for historical data, only the
-          six-grain chain this table used to be in full.
+          National Operator Code, or '*' on the global row only (the one fit
+          pooled across every Operator, ADR-0015). Part of the primary key.
+          Null in the source feed before 2026-09-12, so those pings can only
+          feed the global row. The operator-wide rungs have line '*'.
         tests: [not_null]
       - name: line
-        description: Service number, or '*' for the global fallback row. Part of the primary key.
+        description: Service number, or '*' for an operator-wide or the global fallback row. Part of the primary key.
         tests: [not_null]
       - name: direction
         description: >

@@ -15,7 +15,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: 9f2c4b10-5d6e-4a33-b0c1-6e8a5d3f1c47
 name: wraith_bus_ingestor_marts
-version: 4.3.0
+version: 4.3.1
 status: draft
 domain: transit
 tenant: ghost-stack
@@ -76,7 +76,7 @@ schema:
       Ordinary least squares fit of remaining journey seconds on remaining
       kilometres, one row per temporal grain. The fitted coefficients ARE the
       model -- there is no serialised artefact and no inference service.
-    dataGranularityDescription: One row per (operator, line, direction, day_type, hour_band), plus coarser fallback rows using '*'.
+    dataGranularityDescription: One row per (operator, line, direction, day_type, hour_band), plus coarser fallback rows using '*' -- operator-wide rows (line '*') and one global row (operator '*').
     tags: ['model']
     quality:
       - id: eta_model_has_rows
@@ -100,9 +100,9 @@ schema:
         severity: error
         businessImpact: operational
         description: >-
-          The consumer walks an eleven-rung fallback chain ending at the global
-          row. Without it a line the model has never seen yields no prediction
-          at all.
+          The consumer walks a nine-rung fallback chain, per Line then
+          operator-wide, ending at the global row. Without it an Operator the
+          model has never seen yields no prediction at all.
         query: |
           SELECT COUNT(*) FROM {object}
           WHERE operator = '*' AND line = '*' AND direction = '*' AND day_type = '*' AND hour_band = '*'
@@ -129,9 +129,11 @@ schema:
         primaryKey: true
         primaryKeyPosition: 1
         description: >-
-          National Operator Code, or '*' for a fit pooled across every
-          operator. Added 2026-09-12; null in the source feed before that
-          date, so every historical ping can only ever feed the '*' rows.
+          National Operator Code, or '*' on the global row only, the one fit
+          pooled across every Operator (a fallback never pools across
+          Operators, ADR-0015). Added 2026-09-12; null in the source feed
+          before that date, so every historical ping can only ever feed the
+          global row.
         examples: ['BEVC', 'ANEA', '*']
       - id: eta_line
         name: line
@@ -141,7 +143,7 @@ schema:
         required: true
         primaryKey: true
         primaryKeyPosition: 2
-        description: Published service number as the operator advertises it, or '*' for the global fallback row.
+        description: Published service number as the operator advertises it, or '*' for an operator-wide or the global fallback row.
         examples: ['192', 'X66', '*']
       - id: eta_direction
         name: direction

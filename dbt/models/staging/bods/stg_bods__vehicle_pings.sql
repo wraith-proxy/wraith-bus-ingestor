@@ -129,7 +129,7 @@ derived as (
         -- fitted as one.
         -- int_journeys_shaped_and_directed infers a direction per journey
         -- instead, and only eta_models ever uses '*', as the name of its
-        -- fallback grain.
+        -- fallback grains (operator-wide rows and the global row, ADR-0015).
         -- A handful of operators fill DirectionRef with their own scheme
         -- ('2', 'eastbound'); those are treated as "no usable direction".
         case lower(trim(coalesce(direction, '')))

@@ -425,9 +425,10 @@ metrics:
   datatype: Float
 - name: eta_observations
   expression:
-    sql: SUM(TravelTimeModel.observations) FILTER (WHERE TravelTimeModel.operatorRef != '*')
-  description: "Pings behind the fitted travel-time models, real operators only. eta_models carries
-    '*' rollup rows that repeat the same pings, so any metric over it must filter operator != '*'."
+    sql: SUM(TravelTimeModel.observations) FILTER (WHERE TravelTimeModel.operatorRef <> '*' AND TravelTimeModel.lineId <> '*')
+  description: "Pings behind the fitted travel-time models, real Operator Lines only. eta_models carries
+    rollup rows (operator '*' or line '*') that repeat the same pings, so any metric over it must
+    filter operator <> '*' and line <> '*'."
   datatype: Float
 - name: locality_stop_count
   expression:
