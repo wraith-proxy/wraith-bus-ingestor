@@ -198,3 +198,33 @@ models:
       - name: n_journeys
         description: Journeys the aggregate is over. At least 3, which is still weak; the API should discount a small n rather than present it as fact.
         tests: [not_null]
+
+  - name: line_punctuality_summary
+    description: >
+      Punctuality per Line (operator, line), one row per Line, taken over the
+      Line's own journeys in int_journey_delays rather than rolled up from
+      line_punctuality's cells: a real on-time count, a real median and a
+      real p90. On time is the DfT Traffic Commissioner standard, -60 s to
+      +359 s inclusive, defined here and nowhere else. Lines with fewer than
+      3 journeys are left out. dbt/publish_punctuality_summary.py ships these
+      rows unchanged to QuestDB's line_punctuality_summary, which the API's
+      worst-lines list and Grafana read.
+    columns:
+      - name: operator
+        description: NOC of the operating company. First in the primary key, half of what names the Line.
+        tests: [not_null]
+      - name: line
+        description: Line number; the Line is (operator, line). Part of the primary key.
+        tests: [not_null]
+      - name: n_journeys
+        description: Journeys the Line's figures are over. At least 3.
+        tests: [not_null]
+      - name: on_time_journeys
+        description: Journeys whose journey-end lateness was between -60 s and +359 s, both included.
+        tests: [not_null]
+      - name: median_delay_s
+        description: Median journey-end lateness in seconds over the Line's journeys, positive late.
+        tests: [not_null]
+      - name: p90_delay_s
+        description: 90th percentile journey-end lateness in seconds over the Line's journeys.
+        tests: [not_null]

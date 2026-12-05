@@ -38,7 +38,7 @@ A run does four things in order: extract each of the last `EXTRACT_DAYS`
 (default 4) of `bus_positions` that has no `data/bus_positions_<day>.done`
 marker yet out of QuestDB into `data/*.parquet`, `dbt run`
 every model into a scratch warehouse, `dbt test` the result, and — only if
-the tests pass — publish the three marts into `wraith_bus_ingestor.duckdb`, the file
+the tests pass — publish the four marts into `wraith_bus_ingestor.duckdb`, the file
 the API reads. A failed test run leaves the previous night's marts serving
 rather than replacing them with something known to be wrong.
 
@@ -94,7 +94,7 @@ Instead:
 
 1. `dbt run` builds into **`wraith_bus_ingestor_build.duckdb`**, a persistent
    scratch warehouse (see below for why it persists).
-2. Once `dbt test` passes, the three marts are copied into a fresh
+2. Once `dbt test` passes, the four marts are copied into a fresh
    **`wraith_bus_ingestor_staged.duckdb`**.
 3. `wraith_bus_ingestor_staged.duckdb` is `mv`'d over **`wraith_bus_ingestor.duckdb`** — atomic
    within a filesystem, so the API sees either the whole old file or the

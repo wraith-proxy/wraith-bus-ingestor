@@ -106,13 +106,14 @@ which opens the file read-only. The API is not allowed to read anything in
 models are the producer's private business and may change without notice;
 anything in this contract may only change via a version bump.
 
-Three tables (since 3.0.0; `line_stops` and `line_localities` moved to the
-GTFS contract below):
+Four tables (`line_stops` and `line_localities` moved to the GTFS contract
+below in 3.0.0; `line_punctuality_summary` joined in 4.1.0):
 
 | Table | What it is |
 |---|---|
 | `eta_models` | Fitted OLS coefficients, one row per grain plus fallback rows — see [Bus Platform](bus-platform.md#the-eta-model) |
 | `line_punctuality` | Observed delay distribution per Line (operator, line) and grain |
+| `line_punctuality_summary` | One row per Line (operator, line): journeys, on-time journeys, median and p90 over its own journeys; shipped to QuestDB for the worst-lines list |
 | `localities` | Locality gazetteer powering `/search` |
 
 Key quality rules: `eta_models` must have >500 rows and no duplicate

@@ -47,3 +47,94 @@ unit_tests:
     expect:
       rows:
         - {operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, median_delay_s: 120.0, p90_delay_s: 168.0, n_journeys: 3}
+
+  # ---------------------------------------------------------------------------
+  # line_punctuality_summary (#137): one row per Line (operator, line), straight
+  # from the per-journey rows. Percentiles are quantile_cont (linear
+  # interpolation), as in line_punctuality: median() is quantile_cont(x, 0.5),
+  # and p90 is quantile_cont(x, 0.9), at position 0.9 * (n - 1) of the sorted
+  # delays.
+
+  # OPA and OPB both run a "2". They are two Lines, so two rows.
+  #   OPA: 60, 120, 180 -> median 120, p90 168 (120 + 0.8 * 60), on time 3, n 3
+  #   OPB: 0, 300, 600  -> median 300, p90 540 (300 + 0.8 * 300), on time 2, n 3
+  #        (600 s is past 5:59 late)
+
+  - name: line_summary_keeps_two_operators_line_2_apart
+    model: line_punctuality_summary
+    given:
+      - input: ref('int_journey_delays')
+        rows:
+          - {journey_key: a1, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 60}
+          - {journey_key: a2, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 120}
+          - {journey_key: a3, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 180}
+          - {journey_key: b1, operator: OPB, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 0}
+          - {journey_key: b2, operator: OPB, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 300}
+          - {journey_key: b3, operator: OPB, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 600}
+    expect:
+      rows:
+        - {operator: OPA, line: '2', n_journeys: 3, on_time_journeys: 3, median_delay_s: 120.0, p90_delay_s: 168.0}
+        - {operator: OPB, line: '2', n_journeys: 3, on_time_journeys: 2, median_delay_s: 300.0, p90_delay_s: 540.0}
+
+  # The real figures over a Line's journeys, not averages of its cells' figures.
+  # One Line, two cells:
+  #   outbound: 0, 60, 600         -> cell median 60,  cell p90 492 (60 + 0.8 * 540)
+  #   inbound:  120, 180, 240, 600 -> cell median 210, cell p90 492 (240 + 0.7 * 360)
+  # The old publisher maths over those cells gave:
+  #   median  (3 * 60 + 4 * 210) / 7  = 145.71...
+  #   p90     (3 * 492 + 4 * 492) / 7 = 492
+  #   on time 7 (both cell medians are inside the window, so every journey counted)
+  # The real figures over the 7 sorted journeys 0, 60, 120, 180, 240, 600, 600:
+  #   median  180 (the 4th)
+  #   p90     600 (position 0.9 * 6 = 5.4, between the 6th and 7th, both 600)
+  #   on time 5 (both 600s are past 5:59 late)
+
+  - name: line_summary_is_real_count_median_and_p90_over_journeys
+    model: line_punctuality_summary
+    given:
+      - input: ref('int_journey_delays')
+        rows:
+          - {journey_key: o1, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 0}
+          - {journey_key: o2, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 60}
+          - {journey_key: o3, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 600}
+          - {journey_key: i1, operator: OPA, line: '2', direction: inbound, day_type: weekday, hour_band: inter, delay_s: 120}
+          - {journey_key: i2, operator: OPA, line: '2', direction: inbound, day_type: weekday, hour_band: inter, delay_s: 180}
+          - {journey_key: i3, operator: OPA, line: '2', direction: inbound, day_type: weekday, hour_band: inter, delay_s: 240}
+          - {journey_key: i4, operator: OPA, line: '2', direction: inbound, day_type: weekday, hour_band: inter, delay_s: 600}
+    expect:
+      rows:
+        - {operator: OPA, line: '2', n_journeys: 7, on_time_journeys: 5, median_delay_s: 180.0, p90_delay_s: 600.0}
+
+  # On time is 1 minute early to 5:59 late, both ends included (the DfT
+  # Traffic Commissioner standard). -61 and 360 fall just outside.
+  #   -61, -60, 359, 360 -> on time 2, median 149.5, p90 359.7 (359 + 0.7 * 1)
+
+  - name: line_summary_on_time_window_is_minus_60_to_359_inclusive
+    model: line_punctuality_summary
+    given:
+      - input: ref('int_journey_delays')
+        rows:
+          - {journey_key: w1, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: -61}
+          - {journey_key: w2, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: -60}
+          - {journey_key: w3, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 359}
+          - {journey_key: w4, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 360}
+    expect:
+      rows:
+        - {operator: OPA, line: '2', n_journeys: 4, on_time_journeys: 2, median_delay_s: 149.5, p90_delay_s: 359.7}
+
+  # The 3-journey floor holds per Line. OPC's "7" has 2 journeys and is left
+  # out; OPA's "2" has 3 and stands.
+
+  - name: line_summary_drops_a_line_of_2_journeys
+    model: line_punctuality_summary
+    given:
+      - input: ref('int_journey_delays')
+        rows:
+          - {journey_key: a1, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 60}
+          - {journey_key: a2, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 120}
+          - {journey_key: a3, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 180}
+          - {journey_key: c1, operator: OPC, line: '7', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 30}
+          - {journey_key: c2, operator: OPC, line: '7', direction: inbound, day_type: weekday, hour_band: inter, delay_s: 30}
+    expect:
+      rows:
+        - {operator: OPA, line: '2', n_journeys: 3, on_time_journeys: 3, median_delay_s: 120.0, p90_delay_s: 168.0}

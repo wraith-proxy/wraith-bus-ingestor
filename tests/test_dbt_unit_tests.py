@@ -62,3 +62,9 @@ def test_punctuality_unit_tests_pass(sandbox):
     )
     assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
     assert "PASS=3 " in r.stdout, r.stdout[-2000:]
+
+
+def test_line_summary_unit_tests_pass(sandbox):
+    r = _dbt(sandbox, "test", "--select", "line_punctuality_summary,test_type:unit")
+    assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
+    assert "PASS=4 " in r.stdout, r.stdout[-2000:]

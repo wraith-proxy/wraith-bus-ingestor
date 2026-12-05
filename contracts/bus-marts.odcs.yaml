@@ -15,7 +15,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: 9f2c4b10-5d6e-4a33-b0c1-6e8a5d3f1c47
 name: wraith_bus_ingestor_marts
-version: 4.0.0
+version: 4.1.0
 status: draft
 domain: transit
 tenant: ghost-stack
@@ -427,6 +427,93 @@ schema:
         logicalType: integer
         physicalType: BIGINT
         semanticType: measure
+
+  # ---------------------------------------------------------------------------
+  - id: mart_line_punctuality_summary_obj
+    name: line_punctuality_summary
+    physicalName: line_punctuality_summary
+    logicalType: object
+    physicalType: table
+    businessName: Punctuality per Line
+    description: >-
+      One row per Line (operator, line): its journey count, its on-time count
+      and the median and 90th percentile of its journey-end lateness, all
+      taken over the Line's own journeys rather than rolled up from
+      line_punctuality's cells. On time is the DfT Traffic Commissioner
+      standard, 1 minute early to 5 minutes 59 seconds late, both ends
+      included; this mart is where that window is defined. Lines with fewer
+      than 3 journeys are left out. dbt/publish_punctuality_summary.py ships
+      these rows unchanged to QuestDB's line_punctuality_summary, which the
+      worst-lines list in the API and Grafana reads. Added in 4.1.0.
+    dataGranularityDescription: One row per (operator, line).
+    quality:
+      - id: line_summary_grain_unique
+        metric: duplicateValues
+        mustBe: 0
+        dimension: uniqueness
+        severity: error
+        arguments:
+          properties: ['operator', 'line']
+      - id: line_summary_may_be_empty
+        type: text
+        dimension: completeness
+        severity: info
+        description: >-
+          Deliberately NOT asserted non-empty, for the same reason as
+          line_punctuality: it reads the same per-journey rows.
+    properties:
+      - id: lps_operator
+        name: operator
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 1
+        description: >-
+          NOC of the operating company: half of what names the Line. Never
+          NULL and never '*'.
+      - id: lps_line
+        name: line
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 2
+        description: line number; the Line is (operator, line)
+      - id: lps_n
+        name: n_journeys
+        logicalType: integer
+        physicalType: BIGINT
+        required: true
+        semanticType: measure
+        description: Journeys the Line's figures are over. At least 3.
+      - id: lps_on_time
+        name: on_time_journeys
+        logicalType: integer
+        physicalType: BIGINT
+        required: true
+        semanticType: measure
+        description: >-
+          Journeys whose journey-end lateness was between -60 s and +359 s,
+          both included. A real count of journeys.
+      - id: lps_median
+        name: median_delay_s
+        logicalType: number
+        physicalType: DOUBLE
+        required: true
+        semanticType: measure
+        description: >-
+          Median seconds late at journey end over the Line's journeys
+          (interpolated, quantile_cont). Negative is early.
+      - id: lps_p90
+        name: p90_delay_s
+        logicalType: number
+        physicalType: DOUBLE
+        required: true
+        semanticType: measure
+        description: >-
+          90th percentile of seconds late at journey end over the Line's
+          journeys (interpolated, quantile_cont).
 
 slaProperties:
   - property: frequency
