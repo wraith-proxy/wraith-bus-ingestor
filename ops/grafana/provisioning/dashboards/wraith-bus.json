@@ -619,7 +619,7 @@
     {
       "type": "stat",
       "title": "System on-time %",
-      "description": "Share of journeys that finished on time, summed over every Line's real on-time count from the line_punctuality_summary dbt mart (Lines of 3+ journeys). 'On-time' uses the DfT Traffic Commissioner standard for local bus services: 1 minute early to 5 minutes 59 seconds late. 95% is the statutory target operators are held to -- thresholds below match that, not a number picked for this dashboard.",
+      "description": "Share of all journeys that finished on time, from the one row the system_punctuality_summary dbt mart takes over every journey at once. 'On-time' uses the DfT Traffic Commissioner standard for local bus services: 1 minute early to 5 minutes 59 seconds late. 95% is the statutory target operators are held to -- thresholds below match that, not a number picked for this dashboard.",
       "gridPos": { "h": 4, "w": 6, "x": 0, "y": 49 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
       "targets": [
@@ -628,7 +628,7 @@
           "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "select 100.0*sum(on_time_journeys)/sum(n_journeys) as pct_on_time from line_punctuality_summary where timestamp=(select max(timestamp) from line_punctuality_summary)"
+          "rawSql": "select 100.0*on_time_journeys/n_journeys as pct_on_time from system_punctuality_summary where timestamp=(select max(timestamp) from system_punctuality_summary)"
         }
       ],
       "fieldConfig": {
@@ -663,7 +663,7 @@
     {
       "type": "stat",
       "title": "System median delay",
-      "description": "Volume-weighted average of each Line's (operator, line) median delay, from the same rows as on-time %. Negative means the typical bus is running early, not late -- delay and lateness aren't the same thing here, and a negative number isn't necessarily good if it means stops are being missed early.",
+      "description": "Median journey-end lateness over every journey at once, from the same system_punctuality_summary row as on-time %: a real median, not an average of the Lines' medians. Negative means the typical bus is running early, not late -- delay and lateness aren't the same thing here, and a negative number isn't necessarily good if it means stops are being missed early.",
       "gridPos": { "h": 4, "w": 6, "x": 6, "y": 49 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
       "targets": [
@@ -672,7 +672,7 @@
           "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "select sum(median_delay_s*n_journeys)/sum(n_journeys) as median_delay_s from line_punctuality_summary where timestamp=(select max(timestamp) from line_punctuality_summary)"
+          "rawSql": "select median_delay_s from system_punctuality_summary where timestamp=(select max(timestamp) from system_punctuality_summary)"
         }
       ],
       "fieldConfig": {
