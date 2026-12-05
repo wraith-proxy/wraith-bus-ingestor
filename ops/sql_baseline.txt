@@ -1,4 +1,4 @@
 # SQL ratchet baseline (ops/sql_ratchet.py). code: non-blank SQL lines after comments are stripped; this is the gate.
 # raw: total lines in dbt/{models,macros,tests}/**/*.sql (generated/ excluded); recorded only.
-code=971
-raw=2258
+code=981
+raw=2285

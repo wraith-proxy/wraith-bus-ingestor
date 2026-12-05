@@ -138,3 +138,75 @@ unit_tests:
     expect:
       rows:
         - {operator: OPA, line: '2', n_journeys: 3, on_time_journeys: 3, median_delay_s: 120.0, p90_delay_s: 168.0}
+
+  # ---------------------------------------------------------------------------
+  # system_punctuality_summary (#138): one row for the whole system, straight
+  # from every per-journey row, with the same quantile_cont percentiles and the
+  # same on-time window as line_punctuality_summary.
+
+  # Three Lines. OPC's "7" has only 2 journeys: too few for a Line row of its
+  # own, but its journeys still count towards the system.
+  #   OPA "2": 0, 0, 0                            -> median 0,   p90 0
+  #   OPB "2": 100, 200, 300, 400, 500, 600, 700  -> median 400, p90 640 (600 + 0.4 * 100)
+  #   OPC "7": 50, 50
+  # Averaging the Lines' figures (the old API and dashboard maths, over the
+  # Lines line_punctuality_summary keeps) would give:
+  #   median  (3 * 0 + 7 * 400) / 10 = 280
+  #   p90     (3 * 0 + 7 * 640) / 10 = 448
+  #   on time 6 of 10
+  # The real figures over all 12 sorted journeys
+  # 0, 0, 0, 50, 50, 100, 200, 300, 400, 500, 600, 700:
+  #   median  150 (halfway between the 6th and 7th, 100 and 200)
+  #   p90     590 (position 0.9 * 11 = 9.9, 500 + 0.9 * 100)
+  #   on time 8 of 12 (400 s and later are past 5:59 late)
+
+  - name: system_summary_is_real_count_median_and_p90_over_all_journeys
+    model: system_punctuality_summary
+    given:
+      - input: ref('int_journey_delays')
+        rows:
+          - {journey_key: a1, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 0}
+          - {journey_key: a2, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 0}
+          - {journey_key: a3, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 0}
+          - {journey_key: b1, operator: OPB, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 100}
+          - {journey_key: b2, operator: OPB, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 200}
+          - {journey_key: b3, operator: OPB, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 300}
+          - {journey_key: b4, operator: OPB, line: '2', direction: inbound, day_type: weekday, hour_band: inter, delay_s: 400}
+          - {journey_key: b5, operator: OPB, line: '2', direction: inbound, day_type: weekday, hour_band: inter, delay_s: 500}
+          - {journey_key: b6, operator: OPB, line: '2', direction: inbound, day_type: weekday, hour_band: inter, delay_s: 600}
+          - {journey_key: b7, operator: OPB, line: '2', direction: inbound, day_type: weekday, hour_band: inter, delay_s: 700}
+          - {journey_key: c1, operator: OPC, line: '7', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 50}
+          - {journey_key: c2, operator: OPC, line: '7', direction: inbound, day_type: weekday, hour_band: inter, delay_s: 50}
+    expect:
+      rows:
+        - {n_journeys: 12, on_time_journeys: 8, median_delay_s: 150.0, p90_delay_s: 590.0}
+
+  # The on-time window is line_punctuality_summary's, -60 s to +359 s
+  # inclusive: -61 and 360 fall just outside.
+  #   -61, -60, 359, 360 -> on time 2, median 149.5, p90 359.7 (359 + 0.7 * 1)
+
+  - name: system_summary_uses_the_minus_60_to_359_on_time_window
+    model: system_punctuality_summary
+    given:
+      - input: ref('int_journey_delays')
+        rows:
+          - {journey_key: w1, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: -61}
+          - {journey_key: w2, operator: OPB, line: '5', direction: outbound, day_type: weekday, hour_band: inter, delay_s: -60}
+          - {journey_key: w3, operator: OPC, line: '7', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 359}
+          - {journey_key: w4, operator: OPD, line: '9', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 360}
+    expect:
+      rows:
+        - {n_journeys: 4, on_time_journeys: 2, median_delay_s: 149.5, p90_delay_s: 359.7}
+
+  # The same 3-journey floor: 2 journeys in the whole system publish no row,
+  # rather than a row of NULLs.
+
+  - name: system_summary_drops_a_system_of_2_journeys
+    model: system_punctuality_summary
+    given:
+      - input: ref('int_journey_delays')
+        rows:
+          - {journey_key: a1, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 60}
+          - {journey_key: a2, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 120}
+    expect:
+      rows: []

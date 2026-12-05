@@ -77,7 +77,7 @@ SERVED="wraith_bus_ingestor.duckdb"
 BUILD="wraith_bus_ingestor_build.duckdb"
 STAGED="wraith_bus_ingestor_staged.duckdb"
 
-MARTS=(eta_models localities line_punctuality line_punctuality_summary)
+MARTS=(eta_models localities line_punctuality line_punctuality_summary system_punctuality_summary)
 
 # Low priority for everything heavy. `nice` is always present; `ionice` is not
 # (it needs util-linux and a supporting scheduler), so fall back gracefully.
