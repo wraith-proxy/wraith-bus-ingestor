@@ -99,8 +99,8 @@
 
   dbt/tests/assert_eta_stats_match_raw_fit.sql guards this in two parts: it
   checks int_eta_daily_stats against regr_* over the raw pings on the recent
-  dates, and it checks this model's network and per-line rows (rungs 11 and
-  10) against its own independent pooling of int_eta_daily_stats.
+  dates, and it checks this model's per-Operator rows (rung 8) and network
+  row (rung 9) against its own independent pooling of int_eta_daily_stats.
 
   ---------------------------------------------------------------------------
   Why a grain gets rejected
@@ -237,7 +237,7 @@ sane as (
 
 deduped as (
 
-    -- Defensive. The eleven grains are distinct by construction as long as no
+    -- Defensive. The nine grains are distinct by construction as long as no
     -- real operator, line, direction, day_type or hour_band is ever literally
     -- '*'. If one ever were, two rungs would collide on the same key and break
     -- the primary key the API depends on. Keeping the finest grain wins.

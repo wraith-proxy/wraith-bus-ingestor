@@ -170,7 +170,10 @@ class RouteQuerySchema(Schema):
                         "patterns are not day-specific."})
     operator = fields.String(required=False, load_default='', metadata={
         "description": "NOC. Required (400 when missing or blank): a Line "
-                        "number is only meaningful within one Operator."})
+                        "number is only meaningful within one Operator. "
+                        "Declared optional here so the handler, not the "
+                        "schema, enforces it and the error keeps the API's "
+                        "400 shape."})
 
 
 # ---------------------------------------------------------------------------
