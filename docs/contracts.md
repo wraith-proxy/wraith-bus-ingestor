@@ -112,7 +112,7 @@ GTFS contract below):
 | Table | What it is |
 |---|---|
 | `eta_models` | Fitted OLS coefficients, one row per grain plus fallback rows — see [Bus Platform](bus-platform.md#the-eta-model) |
-| `line_punctuality` | Observed delay distribution per line/grain |
+| `line_punctuality` | Observed delay distribution per Line (operator, line) and grain |
 | `localities` | Locality gazetteer powering `/search` |
 
 Key quality rules: `eta_models` must have >500 rows and no duplicate

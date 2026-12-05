@@ -15,7 +15,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: 9f2c4b10-5d6e-4a33-b0c1-6e8a5d3f1c47
 name: wraith_bus_ingestor_marts
-version: 3.1.1
+version: 4.0.0
 status: draft
 domain: transit
 tenant: ghost-stack
@@ -343,13 +343,15 @@ schema:
     physicalName: line_punctuality
     logicalType: object
     physicalType: table
-    businessName: Observed punctuality by line
+    businessName: Observed punctuality by Line
     description: >-
-      Historical lateness at journey end, per line and temporal grain. Requires
+      Historical lateness at journey end, per Line (operator, line) and temporal
+      grain. A Line number alone names no Line, so there are no pooled
+      '*'-operator rows; since 4.0.0 the grain leads with operator. Requires
       the aimed times the ingestor only began recording on 2026-09-12, so it
       covers a far shorter window than the other marts and may legitimately be
       empty on a fresh install.
-    dataGranularityDescription: One row per (line, direction, day_type, hour_band).
+    dataGranularityDescription: One row per (operator, line, direction, day_type, hour_band).
     quality:
       - id: punctuality_grain_unique
         metric: duplicateValues
@@ -357,7 +359,7 @@ schema:
         dimension: uniqueness
         severity: error
         arguments:
-          properties: ['line', 'direction', 'day_type', 'hour_band']
+          properties: ['operator', 'line', 'direction', 'day_type', 'hour_band']
       - id: punctuality_may_be_empty
         type: text
         dimension: completeness
@@ -367,34 +369,48 @@ schema:
           2026-09-12; before a full day has accumulated, zero rows is correct
           rather than a failure.
     properties:
+      - id: punc_operator
+        name: operator
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 1
+        description: >-
+          NOC of the operating company: half of what names the Line. Never
+          NULL and never '*'.
+        customProperties:
+          - property: backfill
+            value: derive
       - id: punc_line
         name: line
         logicalType: string
         physicalType: VARCHAR
         required: true
         primaryKey: true
-        primaryKeyPosition: 1
+        primaryKeyPosition: 2
+        description: line number; the Line is (operator, line)
       - id: punc_direction
         name: direction
         logicalType: string
         physicalType: VARCHAR
         required: true
         primaryKey: true
-        primaryKeyPosition: 2
+        primaryKeyPosition: 3
       - id: punc_day_type
         name: day_type
         logicalType: string
         physicalType: VARCHAR
         required: true
         primaryKey: true
-        primaryKeyPosition: 3
+        primaryKeyPosition: 4
       - id: punc_hour_band
         name: hour_band
         logicalType: string
         physicalType: VARCHAR
         required: true
         primaryKey: true
-        primaryKeyPosition: 4
+        primaryKeyPosition: 5
       - id: punc_median
         name: median_delay_s
         logicalType: number

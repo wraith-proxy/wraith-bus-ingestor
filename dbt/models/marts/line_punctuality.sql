@@ -1,6 +1,9 @@
 {#
-  Observed lateness per (line, direction, day_type, hour_band), for the RAG
-  colouring on the map.
+  Observed lateness per Line (operator, line) and temporal grain (direction,
+  day_type, hour_band), for the RAG colouring on the map.
+
+  A Line is (operator, line): a Line number alone names no Line, and dozens of
+  Operators run a "2". There are no pooled '*'-operator rows (#134).
 
   delay = when the bus actually finished - when it was scheduled to arrive,
   in seconds, positive meaning late. the late/early/on_time
@@ -19,6 +22,7 @@
 #}
 
 select
+    operator,
     line,
     direction,
     day_type,
@@ -27,7 +31,8 @@ select
     cast(quantile_cont(delay_s, 0.9) as double)    as p90_delay_s,
     cast(count(*) as bigint)                       as n_journeys
 from {{ ref('int_journey_delays') }}
-group by line, direction, day_type, hour_band
+group by operator, line, direction, day_type, hour_band
 -- One journey's delay is an anecdote. Three is a weak signal, which is all this
 -- will have for a while; the API should treat a small n_journeys accordingly.
+-- The floor is per cell of an Operator's Line, never pooled across Operators.
 having count(*) >= 3

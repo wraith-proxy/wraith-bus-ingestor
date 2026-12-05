@@ -1,0 +1,49 @@
+version: 2
+
+# Unit tests for the marts (#136). Each case gives the per-journey rows the mart
+# reads and asserts the rows it publishes. Run from tests/test_dbt_unit_tests.py,
+# or with `dbt test --select "line_punctuality,test_type:unit"` once the
+# model's parents exist (`dbt run --empty --select +line_punctuality`).
+
+unit_tests:
+
+  # A Line is (operator, line): a Line number alone names no Line. OPA and OPB
+  # both run a "2" in the same direction, day type and hour band. Pooled, they
+  # would be one row of 6 journeys with median 150 s; per Line they are two
+  # rows, each over its own 3 journeys.
+  #   OPA: 60, 120, 180   -> median 120, p90 168 (120 + 0.8 * 60), n 3
+  #   OPB: 0, 300, 600    -> median 300, p90 540 (300 + 0.8 * 300), n 3
+
+  - name: punctuality_keeps_two_operators_line_2_apart
+    model: line_punctuality
+    given:
+      - input: ref('int_journey_delays')
+        rows:
+          - {journey_key: a1, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 60}
+          - {journey_key: a2, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 120}
+          - {journey_key: a3, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 180}
+          - {journey_key: b1, operator: OPB, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 0}
+          - {journey_key: b2, operator: OPB, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 300}
+          - {journey_key: b3, operator: OPB, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 600}
+    expect:
+      rows:
+        - {operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, median_delay_s: 120.0, p90_delay_s: 168.0, n_journeys: 3}
+        - {operator: OPB, line: '2', direction: outbound, day_type: weekday, hour_band: inter, median_delay_s: 300.0, p90_delay_s: 540.0, n_journeys: 3}
+
+  # The 3-journey floor holds per Operator's Line, not per Line number. OPC's
+  # 2 journeys on "2" would clear the floor if pooled with OPA's 3; they do
+  # not, so OPC's cell is left out and OPA's stands alone.
+
+  - name: punctuality_drops_an_operators_cell_of_2_journeys
+    model: line_punctuality
+    given:
+      - input: ref('int_journey_delays')
+        rows:
+          - {journey_key: a1, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 60}
+          - {journey_key: a2, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 120}
+          - {journey_key: a3, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 180}
+          - {journey_key: c1, operator: OPC, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 900}
+          - {journey_key: c2, operator: OPC, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 900}
+    expect:
+      rows:
+        - {operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, median_delay_s: 120.0, p90_delay_s: 168.0, n_journeys: 3}

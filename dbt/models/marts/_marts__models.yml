@@ -135,8 +135,11 @@ models:
 
   - name: line_punctuality
     description: >
-      Observed lateness per (line, direction, hour_band): median and 90th
-      percentile delay in seconds, positive meaning late. The API turns these
+      Observed lateness per Line (operator, line) and (direction, day_type,
+      hour_band): median and 90th percentile delay in seconds, positive
+      meaning late. A Line number alone names no Line, so there are no pooled
+      '*'-operator rows, and the 3-journey floor is per cell of an
+      Operator's Line. The API turns these
       into the RAG colours, using the thresholds in backend/app.py -- this mart
       reports the distribution and does not decide what counts as late.
 
@@ -149,8 +152,14 @@ models:
       necessarily the scheduled destination stop. Good proxy for a journey that
       ran to completion, poor one for a journey that was curtailed.
     columns:
+      - name: operator
+        description: >
+          NOC of the operating company. First in the primary key: half of
+          what names the Line. Never NULL, and never '*': a journey with no
+          Operator already fails the build at int_journey_delays.
+        tests: [not_null]
       - name: line
-        description: Service number. Part of the primary key.
+        description: Line number; the Line is (operator, line). Part of the primary key.
         tests: [not_null]
       - name: direction
         description: >
