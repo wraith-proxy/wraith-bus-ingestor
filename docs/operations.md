@@ -785,15 +785,16 @@ Platform", four rows:
   every Line (Operator code beside Line number, e.g. "FBRI 2") with 50+
   journeys ranked by delay. Backed by
   `dbt/publish_punctuality_summary.py`, which ships the
-  `line_punctuality_summary` mart row for row and collapses `eta_models`
-  (both otherwise stuck in duckdb, same problem as the DQ results) into
-  QuestDB after every build. Each Line's on-time count, median and p90
-  are taken by dbt over that Line's own journeys in the per-journey
-  history, so the on-time % is a real share of journeys. "On-time" is
-  the DfT Traffic Commissioner standard for local bus services — 1 minute
-  early to 5 minutes 59 seconds late, 95% the statutory target — defined
-  once in that mart, not a number picked for this dashboard. The system
-  median delay is still a journey-weighted average of the Lines' medians.
+  `line_punctuality_summary` and `system_punctuality_summary` marts row
+  for row and collapses `eta_models` (all otherwise stuck in duckdb, same
+  problem as the DQ results) into QuestDB after every build. Each Line's
+  on-time count, median and p90 are taken by dbt over that Line's own
+  journeys in the per-journey history, and the system on-time % and
+  median over every journey at once, so the on-time % is a real share of
+  journeys and the median a real median. "On-time" is the DfT Traffic
+  Commissioner standard for local bus services — 1 minute early to 5
+  minutes 59 seconds late, 95% the statutory target — defined once in
+  dbt's `is_on_time` macro, not a number picked for this dashboard.
 
 `slaycoach.quest/oma` 302-redirects straight to this dashboard — a
 redirect rather than a proxy, since Grafana's `GF_SERVER_ROOT_URL` is

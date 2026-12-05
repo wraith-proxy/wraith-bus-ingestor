@@ -304,7 +304,7 @@ Publish the CSV named by argv[1], or the default CSV.
 
 ## publish\_punctuality\_summary
 
-Publish per-line punctuality and ETA model-fit summaries into QuestDB.
+Publish per-Line and system punctuality and ETA model-fit summaries into QuestDB.
 
 Run by build.sh right after the marts are published (mv'd to
 wraith_bus_ingestor.duckdb), so this reads the same file the API now
@@ -315,8 +315,10 @@ publish_run_results.py: duckdb has no wire protocol Grafana can reach.
 Punctuality is shipped, not computed: each row of the line_punctuality_summary
 mart, where dbt has already taken one Line's on-time count, median and p90
 over its own journeys, becomes one line_punctuality_summary row in QuestDB,
-tagged with its operator and line and otherwise unchanged. eta_models is
-collapsed to one row overall (model fit) before writing.
+tagged with its operator and line and otherwise unchanged; the one row of the
+system_punctuality_summary mart, taken by dbt over every journey at once,
+becomes one untagged system_punctuality_summary row. eta_models is collapsed
+to one row overall (model fit) before writing.
 
 Usage: publish_punctuality_summary.py [marts_path]. The marts file defaults to
 wraith_bus_ingestor.duckdb beside this script. Environment: QUESTDB_HTTP
@@ -360,14 +362,15 @@ live or a fixture, without a real QuestDB.
 
 **Arguments**:
 
-- `con` - An open duckdb connection with the line_punctuality_summary and
-  eta_models marts.
+- `con` - An open duckdb connection with the line_punctuality_summary,
+  system_punctuality_summary and eta_models marts.
   
 
 **Returns**:
 
   ILP lines: one line_punctuality_summary line per Line (operator, line),
-  then one eta_model_summary line.
+  one system_punctuality_summary line (none when the mart is empty), then
+  one eta_model_summary line.
 
 <a id="publish_punctuality_summary.publish"></a>
 

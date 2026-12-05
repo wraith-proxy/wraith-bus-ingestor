@@ -1,4 +1,4 @@
-"""Publish per-line punctuality and ETA model-fit summaries into QuestDB.
+"""Publish per-Line and system punctuality and ETA model-fit summaries into QuestDB.
 
 Run by build.sh right after the marts are published (mv'd to
 wraith_bus_ingestor.duckdb), so this reads the same file the API now
@@ -9,8 +9,10 @@ publish_run_results.py: duckdb has no wire protocol Grafana can reach.
 Punctuality is shipped, not computed: each row of the line_punctuality_summary
 mart, where dbt has already taken one Line's on-time count, median and p90
 over its own journeys, becomes one line_punctuality_summary row in QuestDB,
-tagged with its operator and line and otherwise unchanged. eta_models is
-collapsed to one row overall (model fit) before writing.
+tagged with its operator and line and otherwise unchanged; the one row of the
+system_punctuality_summary mart, taken by dbt over every journey at once,
+becomes one untagged system_punctuality_summary row. eta_models is collapsed
+to one row overall (model fit) before writing.
 
 Usage: publish_punctuality_summary.py [marts_path]. The marts file defaults to
 wraith_bus_ingestor.duckdb beside this script. Environment: QUESTDB_HTTP
@@ -52,6 +54,14 @@ def esc_tag(val):
     return str(val).replace(" ", "_").replace(",", "_").replace("=", "_")
 
 
+def _punctuality_fields(n_journeys, on_time, median_s, p90_s):
+    """Format one punctuality row's figures, unchanged, as ILP fields."""
+    return (
+        f"n_journeys={int(n_journeys)}i,on_time_journeys={int(on_time)}i,"
+        f"median_delay_s={float(median_s)},p90_delay_s={float(p90_s)}"
+    )
+
+
 def build_lines(con):
     """Turn the duckdb marts into ILP lines.
 
@@ -60,12 +70,13 @@ def build_lines(con):
     live or a fixture, without a real QuestDB.
 
     Args:
-        con: An open duckdb connection with the line_punctuality_summary and
-            eta_models marts.
+        con: An open duckdb connection with the line_punctuality_summary,
+            system_punctuality_summary and eta_models marts.
 
     Returns:
         ILP lines: one line_punctuality_summary line per Line (operator, line),
-        then one eta_model_summary line.
+        one system_punctuality_summary line (none when the mart is empty), then
+        one eta_model_summary line.
     """
     ts = int(datetime.now(UTC).timestamp() * 1_000_000_000)
     lines = []
@@ -74,13 +85,16 @@ def build_lines(con):
         "select operator, line, n_journeys, on_time_journeys, median_delay_s, p90_delay_s "
         "from line_punctuality_summary"
     ).fetchall()
-    for operator, line, n_journeys, on_time, median_s, p90_s in per_line:
+    for operator, line, *figures in per_line:
         tags = f"operator={esc_tag(operator)},line={esc_tag(line)}"
-        fields = (
-            f"n_journeys={int(n_journeys)}i,on_time_journeys={int(on_time)}i,"
-            f"median_delay_s={float(median_s)},p90_delay_s={float(p90_s)}"
-        )
-        lines.append(f"line_punctuality_summary,{tags} {fields} {ts}")
+        lines.append(f"line_punctuality_summary,{tags} {_punctuality_fields(*figures)} {ts}")
+
+    system = con.execute(
+        "select n_journeys, on_time_journeys, median_delay_s, p90_delay_s "
+        "from system_punctuality_summary"
+    ).fetchall()
+    for figures in system:
+        lines.append(f"system_punctuality_summary {_punctuality_fields(*figures)} {ts}")
 
     avg_r2, weak_pct, avg_speed, n_models = con.execute(
         f"""
