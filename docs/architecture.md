@@ -117,15 +117,16 @@ on `ghost-net`, and already the datasource, so build health plots next to
 feed health with no new storage to invent.
 
 `dbt/publish_punctuality_summary.py` follows the same pattern for
-`line_punctuality` and `eta_models` -- also real dbt marts, also stuck in
-duckdb -- writing `line_punctuality_summary` (one row per line: journeys,
-on-time journeys, volume-weighted median/p90 delay) and
+`line_punctuality_summary` and `eta_models` -- also real dbt marts, also
+stuck in duckdb -- writing `line_punctuality_summary` (one row per Line,
+tagged `operator` and `line`: journeys, on-time journeys, median and p90
+delay, shipped unchanged from the mart of the same name) and
 `eta_model_summary` (one system-wide row: average r2, % of grains with a
-weak fit, average modeled speed) after every publish. Both are collapsed
-from a finer (line, direction, day_type, hour_band) grain down to
-something a dashboard panel can plot; "on-time" is the DfT Traffic
-Commissioner standard (1 minute early to 5 minutes 59 seconds late), not
-a number invented for this dashboard.
+weak fit, average modeled speed) after every publish. The punctuality
+figures are computed in dbt, over each Line's own journeys; "on-time" is
+the DfT Traffic Commissioner standard (1 minute early to 5 minutes 59
+seconds late), defined once in that mart, not a number invented for this
+dashboard.
 
 Alert delivery runs the other way down the same network: Grafana's webhook
 contact point POSTs server-side to `http://ntfy:80/<topic>`, so the topic
