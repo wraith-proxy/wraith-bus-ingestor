@@ -815,6 +815,8 @@ schema:
   - property: consumes
     value: bus-fdp.int_journeys_shaped_and_directed.journey_key
   - property: consumes
+    value: bus-fdp.int_journeys_shaped_and_directed.operator
+  - property: consumes
     value: bus-fdp.int_journeys_shaped_and_directed.line
   - property: consumes
     value: bus-fdp.int_journeys_shaped_and_directed.direction
@@ -848,12 +850,23 @@ schema:
     customProperties:
     - property: typeInferredFrom
       value: passthrough
+  - id: dly_operator
+    name: operator
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: 'NOC of the operating company, as int_journeys_shaped_and_directed has it. Half of what names the Line the journey ran on. Never filtered: a NULL here is a feed change that would merge Lines again, so the not_null test fails the build instead (#134).'
+    customProperties:
+    - property: typeInferredFrom
+      value: passthrough
+    - property: backfill
+      value: replay
   - id: dly_line
     name: line
     logicalType: string
     physicalType: VARCHAR
     required: true
-    description: Service number.
+    description: Line number; the Line is (operator, line).
     customProperties:
     - property: typeInferredFrom
       value: passthrough

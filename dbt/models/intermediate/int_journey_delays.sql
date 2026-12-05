@@ -67,6 +67,11 @@ with journeys as (
 
     select
         journey_key,
+        -- A Line is (operator, line): a Line number alone names no Line. Not
+        -- filtered: a journey with no Operator is a feed change that would
+        -- quietly merge Lines again, so the not_null test on this column
+        -- fails the build instead (#134).
+        operator,
         line,
         direction,
         day_type,
@@ -91,6 +96,7 @@ delays as (
     select
         stats_date,
         journey_key,
+        operator,
         line,
         direction,
         day_type,

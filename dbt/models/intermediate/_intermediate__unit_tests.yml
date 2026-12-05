@@ -682,3 +682,23 @@ unit_tests:
     expect:
       rows:
         - {journey_key: 'OPA|1#1796032620000', n_pings: 4, duration_secs: 900}
+
+  # Punctuality (#136): the per-journey history files every journey under its
+  # Operator. Two Operators run a Line number "2"; a Line is (operator, line),
+  # so each journey keeps the Operator it ran for. Both finish 10:30 UTC on
+  # 30 November against a 10:28 schedule: 120 s late.
+
+  - name: journey_delays_carry_the_operator_of_each_journey
+    model: int_journey_delays
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('int_journeys_shaped_and_directed')
+        rows:
+          - {journey_key: 'OPA|1#1', operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, end_ts: '2026-11-30 10:30:00', dest_aimed_arr_ts: '2026-11-30 10:28:00'}
+          - {journey_key: 'OPB|1#1', operator: OPB, line: '2', direction: outbound, day_type: weekday, hour_band: inter, end_ts: '2026-11-30 10:30:00', dest_aimed_arr_ts: '2026-11-30 10:28:00'}
+    expect:
+      rows:
+        - {journey_key: 'OPA|1#1', operator: OPA, line: '2', delay_s: 120}
+        - {journey_key: 'OPB|1#1', operator: OPB, line: '2', delay_s: 120}

@@ -264,8 +264,15 @@ models:
       - name: journey_key
         description: Primary key, as int_journeys_shaped_and_directed.journey_key. One row per journey across every retained stats_date.
         tests: [not_null, unique]
+      - name: operator
+        description: >
+          NOC of the operating company, as int_journeys_shaped_and_directed
+          has it. Half of what names the Line the journey ran on. Never
+          filtered: a NULL here is a feed change that would merge Lines again,
+          so the not_null test fails the build instead (#134).
+        tests: [not_null]
       - name: line
-        description: Service number.
+        description: Line number; the Line is (operator, line).
         tests: [not_null]
       - name: direction
         description: feed_direction, never NULL here -- an untagged journey is excluded, as line_punctuality has always excluded it; see line_punctuality.direction for why.
