@@ -373,6 +373,14 @@ measured as (
         -- a journey, because there the lag() still points at the *previous*
         -- journey's last position (often a different town).
         case when is_journey_start = 1 then 0.0 else step_km end as hop_km,
+        -- A hop counts as moving unless it is a shuffle (under 500 m) right
+        -- after a stand (still within 200 m for 9 minutes), and it must be at
+        -- least 50 m (~1 km/h) in a 3-minute bucket (#123). `not is_standing`
+        -- was tried and rejected: is_standing (under 500 m in 9 min) also
+        -- matches slow driving into a terminus (replay 30 Nov: -3.65%
+        -- surviving journeys vs -0.72%).
+        -- is_moving_hop feeds first/last_moving_seq in the final CTE.
+        hop_km >= 0.05 and not (was_still and hop_km < 0.5) as is_moving_hop,
         row_number() over (partition by journey_key order by {{ ord }}) as ping_seq
     from keyed
 
@@ -417,16 +425,10 @@ final as (
         -- regression absorbs into a large positive intercept. Marking the first
         -- and last genuinely moving ping lets int_journeys_shaped_and_directed
         -- trim both ends.
-        -- A hop counts as moving unless it is a shuffle (under 500 m) right
-        -- after a stand (still within 200 m for 9 minutes), and it must be at
-        -- least 50 m (~1 km/h) in a 3-minute bucket (#123). `not is_standing`
-        -- was tried and rejected: is_standing (under 500 m in 9 min) also
-        -- matches slow driving into a terminus (replay 30 Nov: -3.65%
-        -- surviving journeys vs -0.72%).
         -- Measured effect of trimming: r2 0.52 -> 0.69, intercept 1060s -> 749s.
-        min(ping_seq) filter (where hop_km >= 0.05 and not (was_still and hop_km < 0.5))
+        min(ping_seq) filter (where is_moving_hop)
             over (partition by journey_key) as first_moving_seq,
-        max(ping_seq) filter (where hop_km >= 0.05 and not (was_still and hop_km < 0.5))
+        max(ping_seq) filter (where is_moving_hop)
             over (partition by journey_key) as last_moving_seq
     from measured
 
