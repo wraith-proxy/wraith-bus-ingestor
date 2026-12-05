@@ -10,6 +10,6 @@
 select
     {{ punctuality_figures() }}
 from {{ ref('int_journey_delays') }}
--- The same 3-journey floor as the per-Line marts; it also means no journeys
+-- The same journey floor as the per-Line marts; it also means no journeys
 -- at all publish no row, rather than one row of NULLs.
-having count(*) >= 3
+having count(*) >= {{ var('min_punctuality_journeys') }}

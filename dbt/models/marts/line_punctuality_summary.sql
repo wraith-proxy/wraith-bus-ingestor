@@ -16,5 +16,5 @@ select
     {{ punctuality_figures() }}
 from {{ ref('int_journey_delays') }}
 group by operator, line
--- The same 3-journey floor as line_punctuality, per Line here.
-having count(*) >= 3
+-- The same journey floor as line_punctuality, per Line here.
+having count(*) >= {{ var('min_punctuality_journeys') }}

@@ -29,6 +29,10 @@ vars:
   # fit and the punctuality figures can remember longer than the SSD keeps raw
   # data. 8 is the same window eta_models trained on before ADR-0010.
   history_days: 8
+  # The fewest journeys a punctuality figure is published over, in
+  # line_punctuality, line_punctuality_summary and system_punctuality_summary
+  # alike. One journey's delay is an anecdote; three is a weak signal.
+  min_punctuality_journeys: 3
 
 model-paths: ["models"]
 macro-paths: ["macros"]

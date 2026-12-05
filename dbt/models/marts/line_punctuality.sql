@@ -35,4 +35,4 @@ group by operator, line, direction, day_type, hour_band
 -- One journey's delay is an anecdote. Three is a weak signal, which is all this
 -- will have for a while; the API should treat a small n_journeys accordingly.
 -- The floor is per cell of an Operator's Line, never pooled across Operators.
-having count(*) >= 3
+having count(*) >= {{ var('min_punctuality_journeys') }}
