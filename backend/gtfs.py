@@ -603,19 +603,31 @@ def line_route(operator, line, direction=None):
 
 
 def line_localities(norms):
-    """{locality_norm: {line, ...}} for the search box. Empty for TfL.
+    """{locality_norm: {(operator, line), ...}} for the search box. Empty for TfL.
+
+    Each Line is named as the live feed spells it: the timetable's own
+    (operator, line), plus every alias that resolves to it. This is the route
+    lookup's rule run backwards, so an alias never shadows a Line the timetable
+    has (see _load_candidates).
 
     Args:
         norms: Iterable of normalised locality names; falsy entries are ignored.
 
     Returns:
-        Dict mapping each locality_norm that has lines to the set of line names.
+        Dict mapping each locality_norm that has Lines to its set of live
+        (operator, line) pairs.
     """
     norms = sorted({n for n in norms if n})
     if not norms:
         return {}
     out = {}
-    for line, norm in _query('SELECT line, locality_norm FROM gtfs_line_localities '
-                             'WHERE locality_norm IN (SELECT unnest(?))', [norms]):
-        out.setdefault(norm, set()).add(line)
+    for norm, op, line in _query(
+            'WITH l AS (SELECT operator, line, locality_norm FROM gtfs_line_localities '
+            'WHERE locality_norm IN (SELECT unnest(?))) '
+            'SELECT locality_norm, operator, line FROM l UNION '
+            'SELECT l.locality_norm, a.live_operator, a.live_line FROM l '
+            'JOIN gtfs_line_alias a ON a.gtfs_operator = l.operator AND a.gtfs_line = l.line '
+            'WHERE (a.live_operator, a.live_line) NOT IN '
+            '(SELECT operator, line FROM gtfs_route_patterns)', [norms]):
+        out.setdefault(norm, set()).add((op, line))
     return out

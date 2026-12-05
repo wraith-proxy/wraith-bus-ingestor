@@ -226,15 +226,17 @@ ORDER BY k.operator, k.line, k.direction, k.pattern_id;
 
 -- Distinct-stop counts over ALL kept patterns' stops.
 DROP TABLE IF EXISTS gtfs_line_localities;
+-- Keyed by Operator too: a Line is an Operator plus a Line number (#141).
 CREATE TABLE gtfs_line_localities AS
-SELECT line,
+SELECT operator,
+       line,
        gtfs_locality_norm(locality) AS locality_norm,
        min(locality)                AS locality,   -- min() only to be deterministic when spellings differ
        count(DISTINCT atco_code)    AS n_stops
 FROM gtfs_route_stops
 WHERE nullif(gtfs_locality_norm(locality), '') IS NOT NULL
-GROUP BY line, gtfs_locality_norm(locality)
-ORDER BY line, locality_norm;
+GROUP BY operator, line, gtfs_locality_norm(locality)
+ORDER BY operator, line, locality_norm;
 
 -- Kept (TEMP, dies with the connection) so the final SELECT can return it.
 -- Measure with: SELECT * FROM _pattern_stats  (run before the DROPs below).

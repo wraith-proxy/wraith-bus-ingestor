@@ -46,10 +46,10 @@ def _build(path):
                 'gtfs_operator VARCHAR, gtfs_line VARCHAR, n_buses INTEGER, '
                 'share DOUBLE, source VARCHAR)')
     con.execute("INSERT INTO gtfs_line_alias VALUES ('OP1','cot','OP1','88',3,1.0,'learned')")
-    con.execute('CREATE TABLE gtfs_line_localities(line VARCHAR, locality_norm VARCHAR, '
-                'locality VARCHAR, n_stops INTEGER)')
+    con.execute('CREATE TABLE gtfs_line_localities(operator VARCHAR, line VARCHAR, '
+                'locality_norm VARCHAR, locality VARCHAR, n_stops INTEGER)')
     con.execute("INSERT INTO gtfs_line_localities VALUES "
-                "('88','ASHTON','Ashton',2),('9','ASHTON','Ashton',1)")
+                "('OP1','88','ASHTON','Ashton',2),('OP1','9','ASHTON','Ashton',1)")
 
     # Raw GTFS tables for trip pinning (gtfs.pin_trip, ROADMAP.md 1.13.0).
     # Real column set is wider than this (see gtfs/fetch.py); only the
@@ -161,13 +161,30 @@ def test_line_localities_and_cache_reset_on_new_file():
         path = os.path.join(tmp, 'gtfs.duckdb')
         _build(path)
         _point_at(path)
-        assert gtfs.line_localities(['ASHTON', 'NOWHERE']) == {'ASHTON': {'88', '9'}}
+        # OP1 88 and 9 call at Ashton; the live feed spells OP1 88 as "cot" too.
+        assert gtfs.line_localities(['ASHTON', 'NOWHERE']) == {
+            'ASHTON': {('OP1', '88'), ('OP1', 'cot'), ('OP1', '9')}}
         assert gtfs.stop('B') is not None
         # A refresh swaps the file: mtime moves, so every cache is dropped.
         os.utime(path, (1, 1))
         gtfs._state['checked'] = 0.0
         gtfs._check()
         assert gtfs._stops == {} and gtfs._cands == {}
+
+
+def test_line_localities_keeps_each_line_s_operator():
+    """OP2 also runs a Line 88, but not through Ashton, so it is not named. An
+    alias never shadows a Line the timetable has, the same rule as route
+    lookup: OP2 88 aliased to OP1 88 still resolves to its own timetable."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, 'gtfs.duckdb')
+        _build(path)
+        con = duckdb.connect(path)
+        con.execute("INSERT INTO gtfs_line_alias VALUES ('OP2','88','OP1','88',1,1.0,'learned')")
+        con.close()
+        _point_at(path)
+        assert gtfs.line_localities(['ASHTON']) == {
+            'ASHTON': {('OP1', '88'), ('OP1', 'cot'), ('OP1', '9')}}
 
 
 def test_prime_routes_batches_and_survives_hostile_values():

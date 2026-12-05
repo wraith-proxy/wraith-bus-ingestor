@@ -208,9 +208,10 @@ schema:
     physicalType: table
     businessName: Lines serving a locality
     description: >-
-      Which lines the timetable says call in which localities: the join behind
-      place search. Published, not observed. Empty for London.
-    dataGranularityDescription: One row per (line, locality_norm).
+      Which Lines (Operator + Line number) the timetable says call in which
+      localities: the join behind place search. Published, not observed.
+      Empty for London.
+    dataGranularityDescription: One row per (operator, line, locality_norm).
     quality:
       - id: gtfs_line_localities_has_rows
         metric: rowCount
@@ -223,9 +224,10 @@ schema:
         dimension: uniqueness
         severity: error
         arguments:
-          properties: ['line', 'locality_norm']
+          properties: ['operator', 'line', 'locality_norm']
     properties:
-      - {id: gl_line, name: line, logicalType: string, physicalType: VARCHAR, required: true, primaryKey: true, primaryKeyPosition: 1}
-      - {id: gl_norm, name: locality_norm, logicalType: string, physicalType: VARCHAR, required: true, primaryKey: true, primaryKeyPosition: 2, description: Same normalisation as the marts localities.locality_norm.}
+      - {id: gl_op, name: operator, logicalType: string, physicalType: VARCHAR, required: true, primaryKey: true, primaryKeyPosition: 1, description: NOC as the timetable spells it; gtfs_line_alias maps it to the live feed's spelling.}
+      - {id: gl_line, name: line, logicalType: string, physicalType: VARCHAR, required: true, primaryKey: true, primaryKeyPosition: 2}
+      - {id: gl_norm, name: locality_norm, logicalType: string, physicalType: VARCHAR, required: true, primaryKey: true, primaryKeyPosition: 3, description: Same normalisation as the marts localities.locality_norm.}
       - {id: gl_locality, name: locality, logicalType: string, physicalType: VARCHAR}
       - {id: gl_stops, name: n_stops, logicalType: integer, physicalType: BIGINT}

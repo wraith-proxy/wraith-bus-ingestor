@@ -1182,8 +1182,10 @@ GET /search: localities, Lines and bus ids matching free text.
 
   Dict with query, matches, line_refs and bus_ids; empty lists for under
   two normalised characters. `line_refs` names each matching live Line
-  by Operator and number, sorted by line then operator, skipping rows
-  with no Operator.
+  by Operator and number, sorted by line then operator: Lines the
+  timetable has calling at a matched locality, plus live Lines whose
+  number starts with the query. `bus_ids` are the live buses on those
+  Lines. Rows with no Operator are skipped.
 
 <a id="app.marts_age_hours"></a>
 
@@ -1521,7 +1523,12 @@ the most trips.
 def line_localities(norms)
 ```
 
-{locality_norm: {line, ...}} for the search box. Empty for TfL.
+{locality_norm: {(operator, line), ...}} for the search box. Empty for TfL.
+
+Each Line is named as the live feed spells it: the timetable's own
+(operator, line), plus every alias that resolves to it. This is the route
+lookup's rule run backwards, so an alias never shadows a Line the timetable
+has (see _load_candidates).
 
 **Arguments**:
 
@@ -1530,7 +1537,8 @@ def line_localities(norms)
 
 **Returns**:
 
-  Dict mapping each locality_norm that has lines to the set of line names.
+  Dict mapping each locality_norm that has Lines to its set of live
+  (operator, line) pairs.
 
 <a id="schemas"></a>
 
