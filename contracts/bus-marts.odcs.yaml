@@ -15,7 +15,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: 9f2c4b10-5d6e-4a33-b0c1-6e8a5d3f1c47
 name: wraith_bus_ingestor_marts
-version: 4.2.0
+version: 4.3.0
 status: draft
 domain: transit
 tenant: ghost-stack
@@ -583,6 +583,61 @@ schema:
         description: >-
           90th percentile of seconds late at journey end over all journeys
           (interpolated, quantile_cont).
+
+  # ---------------------------------------------------------------------------
+  - id: mart_eta_model_summary_obj
+    name: eta_model_summary
+    physicalName: eta_model_summary
+    logicalType: object
+    physicalType: table
+    businessName: ETA model fit summary
+    description: >-
+      One row of how well the ETA models fit: the mean r2, the percent of
+      models that fit weakly, the mean implied speed and the model count, all
+      taken over eta_models by dbt. Only the real per-Operator-Line models
+      count (operator <> '*' and line <> '*'): the rollup rows fit the same
+      pings again at a coarser grain, so counting them would weight those pings
+      twice (ADR-0011 item 6). A weak fit is r2 below the weak_fit_r2_cutoff
+      dbt var (0.5), a chosen cutoff. With no real model the row is still
+      there, n_models 0 and the figures NULL. dbt/publish_punctuality_summary.py
+      ships the row unchanged to QuestDB's eta_model_summary, which the Grafana
+      model-fit panels read. Added in 4.3.0.
+    dataGranularityDescription: Exactly one row for the whole system.
+    quality:
+      - id: eta_summary_at_most_one_row
+        metric: rowCount
+        mustBeLessOrEqualTo: 1
+        dimension: uniqueness
+        severity: error
+    properties:
+      - id: ems_avg_r2
+        name: avg_r2
+        logicalType: number
+        physicalType: DOUBLE
+        required: false
+        semanticType: measure
+        description: Mean r2 over the counted models, one equal weight each. NULL with no models.
+      - id: ems_pct_weak
+        name: pct_weak_fit
+        logicalType: number
+        physicalType: DOUBLE
+        required: false
+        semanticType: measure
+        description: Percent (0-100) of the counted models with r2 below weak_fit_r2_cutoff. NULL with no models.
+      - id: ems_speed
+        name: avg_speed_kmh
+        logicalType: number
+        physicalType: DOUBLE
+        required: false
+        semanticType: measure
+        description: Mean implied speed in km/h over the counted models. NULL with no models.
+      - id: ems_n
+        name: n_models
+        logicalType: integer
+        physicalType: BIGINT
+        required: true
+        semanticType: measure
+        description: How many real per-Operator-Line models the figures are over. 0 with none.
 
 slaProperties:
   - property: frequency

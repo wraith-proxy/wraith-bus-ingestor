@@ -35,7 +35,7 @@ def sandbox(tmp_path_factory):
     subprocess.run(
         [str(ROOT / "ops" / "dbt_sandbox.sh"), str(sb)], check=True, capture_output=True
     )
-    built = _dbt(sb, "run", "--empty", "--select", "+line_punctuality")
+    built = _dbt(sb, "run", "--empty", "--select", "+line_punctuality", "+eta_model_summary")
     assert built.returncode == 0, built.stdout[-2000:] + built.stderr[-2000:]
     return sb
 
@@ -74,3 +74,9 @@ def test_system_summary_unit_tests_pass(sandbox):
     r = _dbt(sandbox, "test", "--select", "system_punctuality_summary,test_type:unit")
     assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
     assert "PASS=3 " in r.stdout, r.stdout[-2000:]
+
+
+def test_eta_model_summary_unit_tests_pass(sandbox):
+    r = _dbt(sandbox, "test", "--select", "eta_model_summary,test_type:unit")
+    assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
+    assert "PASS=2 " in r.stdout, r.stdout[-2000:]

@@ -13,7 +13,7 @@ publisher = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(publisher)
 
 
-def _marts(system_rows):
+def _marts(system_rows, eta_rows=((3, 25.5, 33.5, 0.61),)):
     con = duckdb.connect()
     # Columns deliberately not in the publisher's order: rows are read by name.
     con.execute(
@@ -27,8 +27,13 @@ def _marts(system_rows):
     )
     for row in system_rows:
         con.execute("insert into system_punctuality_summary values (?, ?, ?, ?)", row)
-    con.execute("create table eta_models (r2 double, mean_speed_kmh double)")
-    con.execute("insert into eta_models values (0.4, 20.0), (0.8, 30.0)")
+    # The ETA fit summary is a mart too; the publisher never touches eta_models.
+    con.execute(
+        "create table eta_model_summary (n_models bigint, avg_speed_kmh double,"
+        " pct_weak_fit double, avg_r2 double)"
+    )
+    for row in eta_rows:
+        con.execute("insert into eta_model_summary values (?, ?, ?, ?)", row)
     return con
 
 
@@ -43,11 +48,15 @@ def test_build_lines_ships_each_punctuality_row_unchanged():
         "n_journeys=5i,on_time_journeys=4i,median_delay_s=60.0,p90_delay_s=300.0",
         "system_punctuality_summary "
         "n_journeys=10i,on_time_journeys=7i,median_delay_s=90.0,p90_delay_s=420.0",
-        "eta_model_summary avg_r2=0.6000000000000001,pct_weak_fit=50.0,"
-        "avg_speed_kmh=25.0,n_models=2i",
+        "eta_model_summary avg_r2=0.61,pct_weak_fit=33.5,avg_speed_kmh=25.5,n_models=3i",
     ]
 
 
 def test_empty_system_mart_publishes_no_system_line():
     lines = publisher.build_lines(_marts([]))
     assert not any(x.startswith("system_punctuality_summary") for x in lines)
+
+
+def test_eta_summary_with_no_models_publishes_no_eta_line():
+    lines = publisher.build_lines(_marts([], eta_rows=[(0, None, None, None)]))
+    assert not any(x.startswith("eta_model_summary") for x in lines)

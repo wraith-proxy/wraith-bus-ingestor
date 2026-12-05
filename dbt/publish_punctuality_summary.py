@@ -11,8 +11,10 @@ mart, where dbt has already taken one Line's on-time count, median and p90
 over its own journeys, becomes one line_punctuality_summary row in QuestDB,
 tagged with its operator and line and otherwise unchanged; the one row of the
 system_punctuality_summary mart, taken by dbt over every journey at once,
-becomes one untagged system_punctuality_summary row. eta_models is collapsed
-to one row overall (model fit) before writing.
+becomes one untagged system_punctuality_summary row. The ETA model fit is
+shipped the same way: the one row of the eta_model_summary mart, where dbt has
+averaged r2 and speed and counted the weak fits over the real per-Operator-Line
+models, becomes one eta_model_summary row. This module does no arithmetic.
 
 Usage: publish_punctuality_summary.py [marts_path]. The marts file defaults to
 wraith_bus_ingestor.duckdb beside this script. Environment: QUESTDB_HTTP
@@ -33,14 +35,6 @@ QUESTDB_ILP_URL = QUESTDB_HTTP.rstrip("/") + "/write"
 DEFAULT_MARTS = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "wraith_bus_ingestor.duckdb"
 )
-
-# A model this weak isn't wrong to publish (eta_models' own fallback chain
-# already handles a bad regression -- see docs/ROADMAP.md 1.0.0), but it is
-# worth knowing how much of the ETA surface is running on a weak fit rather
-# than a fitted one. 0.5 is a chosen cutoff, not a standard, and is named
-# as such rather than implied to be authoritative.
-WEAK_R2_CUTOFF = 0.5
-
 
 def esc_tag(val):
     """Escape a value for use as an ILP tag.
@@ -71,6 +65,16 @@ def _punctuality_fields(row):
     )
 
 
+def _eta_fields(row):
+    """Format the eta_model_summary row's figures, unchanged, as ILP fields."""
+    return (
+        f"avg_r2={float(row['avg_r2'])},"
+        f"pct_weak_fit={float(row['pct_weak_fit'])},"
+        f"avg_speed_kmh={float(row['avg_speed_kmh'])},"
+        f"n_models={int(row['n_models'])}i"
+    )
+
+
 def build_lines(con):
     """Turn the duckdb marts into ILP lines.
 
@@ -79,12 +83,12 @@ def build_lines(con):
 
     Args:
         con: An open duckdb connection with the line_punctuality_summary,
-            system_punctuality_summary and eta_models marts.
+            system_punctuality_summary and eta_model_summary marts.
 
     Returns:
         ILP lines: one line_punctuality_summary line per Line (operator, line),
         one system_punctuality_summary line (none when the mart is empty), then
-        one eta_model_summary line.
+        one eta_model_summary line (none when there is no model).
     """
     ts = int(datetime.now(UTC).timestamp() * 1_000_000_000)
     lines = []
@@ -98,21 +102,10 @@ def build_lines(con):
     for row in system_summary_rows:
         lines.append(f"system_punctuality_summary {_punctuality_fields(row)} {ts}")
 
-    avg_r2, weak_pct, avg_speed, n_models = con.execute(
-        f"""
-        select
-            avg(r2),
-            100.0 * sum(case when r2 < {WEAK_R2_CUTOFF} then 1 else 0 end) / count(*),
-            avg(mean_speed_kmh),
-            count(*)
-        from eta_models
-        """
-    ).fetchone()
-    fields = (
-        f"avg_r2={float(avg_r2)},pct_weak_fit={float(weak_pct)},"
-        f"avg_speed_kmh={float(avg_speed)},n_models={int(n_models)}i"
-    )
-    lines.append(f"eta_model_summary {fields} {ts}")
+    for row in _rows(con, "eta_model_summary"):
+        if not row["n_models"]:
+            continue  # no model, so the mart's figures are NULL: nothing to ship
+        lines.append(f"eta_model_summary {_eta_fields(row)} {ts}")
     return lines
 
 

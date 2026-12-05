@@ -210,3 +210,43 @@ unit_tests:
           - {journey_key: a2, operator: OPA, line: '2', direction: outbound, day_type: weekday, hour_band: inter, delay_s: 120}
     expect:
       rows: []
+
+  # ---------------------------------------------------------------------------
+  # eta_model_summary (#139): one row of model-fit figures over the real
+  # per-Operator-Line models. eta_models' rollup rows ('*' operator or '*'
+  # line) fit the same pings again at a coarser grain, so counting them would
+  # weight those pings twice (ADR-0011 item 6) and they are left out.
+
+  # Three real models, r2 0.25, 0.75, 0.5 and speeds 20, 30, 25, plus two rollup
+  # rows with extreme values that must not move any figure:
+  #   avg_r2          (0.25 + 0.75 + 0.5) / 3 = 0.5
+  #   pct_weak_fit    1 of 3 below the 0.5 cutoff (0.5 itself is not weak) = 33.33...
+  #   avg_speed_kmh   (20 + 30 + 25) / 3 = 25
+  #   n_models        3
+
+  - name: eta_model_summary_counts_only_real_operator_line_models
+    model: eta_model_summary
+    given:
+      - input: ref('eta_models')
+        rows:
+          - {operator: OPA, line: '2', r2: 0.25, mean_speed_kmh: 20.0}
+          - {operator: OPA, line: '7', r2: 0.75, mean_speed_kmh: 30.0}
+          - {operator: OPB, line: '2', r2: 0.5, mean_speed_kmh: 25.0}
+          - {operator: '*', line: '2', r2: 0.0, mean_speed_kmh: 80.0}
+          - {operator: '*', line: '*', r2: 0.0, mean_speed_kmh: 80.0}
+    expect:
+      rows:
+        - {avg_r2: 0.5, pct_weak_fit: 33.333333333333336, avg_speed_kmh: 25.0, n_models: 3}
+
+  # Only rollup rows: still one row, with no models and no figures.
+
+  - name: eta_model_summary_with_no_real_models_is_one_row_of_nulls
+    model: eta_model_summary
+    given:
+      - input: ref('eta_models')
+        rows:
+          - {operator: '*', line: '2', r2: 0.9, mean_speed_kmh: 20.0}
+          - {operator: '*', line: '*', r2: 0.9, mean_speed_kmh: 20.0}
+    expect:
+      rows:
+        - {avg_r2: null, pct_weak_fit: null, avg_speed_kmh: null, n_models: 0}

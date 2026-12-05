@@ -117,15 +117,16 @@ on `ghost-net`, and already the datasource, so build health plots next to
 feed health with no new storage to invent.
 
 `dbt/publish_punctuality_summary.py` follows the same pattern for
-`line_punctuality_summary`, `system_punctuality_summary` and `eta_models`
--- also real dbt marts, also stuck in duckdb -- writing
+`line_punctuality_summary`, `system_punctuality_summary` and
+`eta_model_summary` -- also real dbt marts, also stuck in duckdb -- writing
 `line_punctuality_summary` (one row per Line, tagged `operator` and
 `line`: journeys, on-time journeys, median and p90 delay),
 `system_punctuality_summary` (the same four figures in one untagged row
 for the whole system), both shipped unchanged from the marts of the same
 names, and `eta_model_summary` (one system-wide row: average r2, % of
-grains with a weak fit, average modeled speed) after every publish. The
-punctuality figures are computed in dbt, over each Line's own journeys
+per-Operator-Line models with a weak fit, average modeled speed, model
+count), also shipped unchanged from its mart, after every publish. The
+punctuality and model-fit figures are computed in dbt, over each Line's own journeys
 and over every journey at once; "on-time" is the DfT Traffic
 Commissioner standard (1 minute early to 5 minutes 59 seconds late),
 defined once in dbt's `is_on_time` macro, not a number invented for this

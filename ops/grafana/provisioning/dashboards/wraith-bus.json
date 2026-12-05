@@ -697,7 +697,7 @@
     {
       "type": "stat",
       "title": "Avg model fit (r2)",
-      "description": "Mean r-squared across every eta_models row (one per operator/line/direction/day_type/hour_band regression). Below 0.5 is the same 'weak fit' cutoff the panel to the right counts against -- a chosen line, not a standard, named as such in dbt/publish_punctuality_summary.py.",
+      "description": "Mean r-squared across the per-Operator-Line eta_models rows (one model each; the '*' rollup rows are excluded, they repeat the same pings), taken by the eta_model_summary dbt mart. Below 0.5 is the same 'weak fit' cutoff the panel to the right counts against -- a chosen line, not a standard, the dbt var weak_fit_r2_cutoff (0.5).",
       "gridPos": { "h": 4, "w": 4, "x": 12, "y": 49 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
       "targets": [
@@ -741,7 +741,7 @@
     {
       "type": "stat",
       "title": "Weak model fit",
-      "description": "Share of eta_models rows with r2 below 0.5. Not a failure by itself -- the API's predict() already falls back to a schedule-adjusted timetable and then the bare timetable when a regression is weak (see docs/ROADMAP.md 1.0.0) -- but a rising trend here means more of the fleet's ETAs are running on the fallback chain rather than a fitted model.",
+      "description": "Share of per-Operator-Line eta_models rows (rollup rows excluded) with r2 below 0.5, the dbt var weak_fit_r2_cutoff. Not a failure by itself -- the API's predict() already falls back to a schedule-adjusted timetable and then the bare timetable when a regression is weak (see docs/ROADMAP.md 1.0.0) -- but a rising trend here means more of the fleet's ETAs are running on the fallback chain rather than a fitted model.",
       "gridPos": { "h": 4, "w": 4, "x": 16, "y": 49 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
       "targets": [
@@ -785,7 +785,7 @@
     {
       "type": "stat",
       "title": "Avg modeled speed",
-      "description": "Mean of eta_models' mean_speed_kmh across every regression. A sanity gauge more than an alert -- a sudden system-wide jump or collapse is more likely a feed or grain problem than every bus actually changing speed.",
+      "description": "Mean of eta_models' mean_speed_kmh across the per-Operator-Line regressions (rollup rows excluded), taken by the eta_model_summary dbt mart. A sanity gauge more than an alert -- a sudden system-wide jump or collapse is more likely a feed or grain problem than every bus actually changing speed.",
       "gridPos": { "h": 4, "w": 4, "x": 20, "y": 49 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
       "targets": [
