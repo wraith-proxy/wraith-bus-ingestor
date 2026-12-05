@@ -830,10 +830,19 @@ def test_real_ontology_holds_the_marts_batch():
         "meanSpeedKmh": ["Float"],
     }
     assert targets["PunctualityProfile"] == {
-        "punctualityProfileForLine": ["Line"], "direction": ["Direction"], "dayType": ["DayType"],
-        "hourBand": ["HourBand"], "medianDelaySeconds": ["DelaySecondsStat"],
-        "p90DelaySeconds": ["DelaySecondsStat"], "journeyCount": ["Integer"],
+        "operatorRef": ["OperatorRef"], "punctualityProfileForLine": ["Line"],
+        "direction": ["Direction"], "dayType": ["DayType"], "hourBand": ["HourBand"],
+        "medianDelaySeconds": ["DelaySecondsStat"], "p90DelaySeconds": ["DelaySecondsStat"],
+        "journeyCount": ["Integer"],
     }
+    # A Line is (operator, line): the profile is keyed by Operator too (#136)
+    assert concepts["PunctualityProfile"]["identify_by"] == [
+        "operatorRef", "punctualityProfileForLine", "direction", "dayType", "hourBand",
+    ]
+    datasets = {d["name"]: d for d in real("metrics.ossie.yaml")["datasets"]}
+    assert datasets["PunctualityProfile"]["primary_key"] == [
+        "operatorRef", "lineId", "direction", "dayType", "hourBand",
+    ]
     # many-to-many, with the stop count carried by a ternary instead of a link entity
     serves = relationships["Line"]["lineServesLocality"]
     assert "multiplicity" not in serves
@@ -1632,6 +1641,7 @@ EXPRESSIONS = {
         "travelTimeModelForLine": "TravelTimeModel.lineId",
     },
     "PunctualityProfile": {
+        "operatorRef": "PunctualityProfile.operatorRef",
         "direction": "PunctualityProfile.direction",
         "dayType": "PunctualityProfile.dayType",
         "hourBand": "PunctualityProfile.hourBand",
@@ -1672,8 +1682,8 @@ MULTIPLICITIES = {
             "slopeSecondsPerKm interceptSeconds rSquared observations meanSpeedKmh"
         ),
         "PunctualityProfile": (
-            "punctualityProfileForLine direction dayType hourBand medianDelaySeconds "
-            "p90DelaySeconds journeyCount"
+            "operatorRef punctualityProfileForLine direction dayType hourBand "
+            "medianDelaySeconds p90DelaySeconds journeyCount"
         ),
     },
     None: {

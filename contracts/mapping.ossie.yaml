@@ -301,6 +301,8 @@ concept_mappings:
 - concept: PunctualityProfile
   object_mappings:
   - referent_mappings:
+    - relationship: operatorRef
+      expression: PunctualityProfile.operatorRef
     - relationship: punctualityProfileForLine
       expression: PunctualityProfile.lineId
     - relationship: direction
@@ -312,6 +314,8 @@ concept_mappings:
   link_mappings:
   - object_mapping:
       referent_mappings:
+      - relationship: operatorRef
+        expression: PunctualityProfile.operatorRef
       - relationship: punctualityProfileForLine
         expression: PunctualityProfile.lineId
       - relationship: direction
@@ -321,6 +325,9 @@ concept_mappings:
       - relationship: hourBand
         expression: PunctualityProfile.hourBand
     children:
+    - relationship: operatorRef
+      object_mapping:
+        expression: PunctualityProfile.operatorRef
     - relationship: punctualityProfileForLine
       object_mapping:
         expression: PunctualityProfile.lineId
