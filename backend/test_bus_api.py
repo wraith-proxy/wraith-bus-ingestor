@@ -5,6 +5,7 @@ and duckdb are installed:  docker compose exec api python test_bus_api.py
 """
 
 import json
+import urllib.parse
 from datetime import UTC, datetime
 
 import app
@@ -1087,25 +1088,35 @@ def test_metrics_punctuality_degrades_to_503_without_questdb():
 
 
 def test_metrics_punctuality_parses_real_response_shape():
-    """Fakes QuestDB's /exec JSON shape for the three queries this endpoint
-    runs, in the order it runs them -- proves qdb_rows()'s
-    columns/dataset-zip actually lines fields up right, not just that the
-    failure path returns 503."""
+    """Fakes QuestDB's /exec JSON shape, answering each query with the rows of
+    the measurement it reads -- proves qdb_rows()'s columns/dataset-zip
+    actually lines fields up right, not just that the failure path returns
+    503, and that the system figures come from the system row dbt computed
+    over every journey, not from the per-Line rows."""
     real_urlopen = app.urllib.request.urlopen
-    responses = [
-        {'columns': [{'name': 'pct_on_time'}, {'name': 'median_delay_s'}],
-         'dataset': [[92.5, -30.0]]},
-        {'columns': [{'name': 'avg_r2'}, {'name': 'pct_weak_fit'},
-                     {'name': 'avg_speed_kmh'}, {'name': 'n_models'}],
-         'dataset': [[0.8, 5.0, 22.0, 100]]},
+    measurements = {
+        # The real system median (-30) is no average of the Lines' medians:
+        # weighting 60 and 30 by 100 and 50 journeys would give 50.
+        'system_punctuality_summary':
+            {'columns': [{'name': 'pct_on_time'}, {'name': 'median_delay_s'}],
+             'dataset': [[92.5, -30.0]]},
+        'eta_model_summary':
+            {'columns': [{'name': 'avg_r2'}, {'name': 'pct_weak_fit'},
+                         {'name': 'avg_speed_kmh'}, {'name': 'n_models'}],
+             'dataset': [[0.8, 5.0, 22.0, 100]]},
         # Two Lines share Line number "2"; only the Operator tells them apart.
-        {'columns': [{'name': 'operator'}, {'name': 'line'}, {'name': 'n_journeys'},
-                     {'name': 'pct_on_time'}, {'name': 'median_delay_s'},
-                     {'name': 'p90_delay_s'}],
-         'dataset': [['FBRI', '2', 100, 80.0, 60.0, 200.0],
-                     ['SCEY', '2', 50, 90.0, 30.0, 150.0]]},
-    ]
-    calls = iter(responses)
+        'line_punctuality_summary':
+            {'columns': [{'name': 'operator'}, {'name': 'line'}, {'name': 'n_journeys'},
+                         {'name': 'pct_on_time'}, {'name': 'median_delay_s'},
+                         {'name': 'p90_delay_s'}],
+             'dataset': [['FBRI', '2', 100, 80.0, 60.0, 200.0],
+                         ['SCEY', '2', 50, 90.0, 30.0, 150.0]]},
+    }
+
+    def fake_questdb(url, **_):
+        query = urllib.parse.unquote(url.split('query=', 1)[1])
+        measurement = query.split(' from ', 1)[1].split()[0]
+        return FakeResp(measurements[measurement])
 
     class FakeResp:
         def __init__(self, payload):
@@ -1115,7 +1126,7 @@ def test_metrics_punctuality_parses_real_response_shape():
         def read(self): return json.dumps(self.payload).encode()
 
     try:
-        app.urllib.request.urlopen = lambda *a, **k: FakeResp(next(calls))
+        app.urllib.request.urlopen = fake_questdb
         client = app.app.test_client()
         r = client.get('/metrics/punctuality')
         assert r.status_code == 200

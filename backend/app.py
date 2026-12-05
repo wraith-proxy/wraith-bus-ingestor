@@ -2138,9 +2138,9 @@ def metrics_punctuality():
     System-wide on-time %, delay and ETA model fit, plus the worst Lines
     table -- read from the rows dbt/publish_punctuality_summary.py writes into
     QuestDB, with the same queries the dashboard's 'Punctuality & ETA models'
-    row runs. Each worst-lines entry is one Line (operator, line) whose
-    on-time count, median and p90 dbt took over its own journeys. The system
-    median delay is still a journey-weighted average of the Lines' medians.
+    row runs. The system figures are the one row dbt took over every journey
+    at once; each worst-lines entry is one Line (operator, line) whose
+    on-time count, median and p90 dbt took over its own journeys.
 
     Returns:
         Dict with system, model_fit and worst_lines, or a tuple of a JSON error and
@@ -2148,10 +2148,9 @@ def metrics_punctuality():
     """
     try:
         system = qdb_rows(
-            "select 100.0*sum(on_time_journeys)/sum(n_journeys) as pct_on_time, "
-            "sum(median_delay_s*n_journeys)/sum(n_journeys) as median_delay_s "
-            "from line_punctuality_summary "
-            "where timestamp=(select max(timestamp) from line_punctuality_summary)"
+            "select 100.0*on_time_journeys/n_journeys as pct_on_time, median_delay_s "
+            "from system_punctuality_summary "
+            "where timestamp=(select max(timestamp) from system_punctuality_summary)"
         )
         model = qdb_rows(
             "select avg_r2, pct_weak_fit, avg_speed_kmh, n_models from eta_model_summary "

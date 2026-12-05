@@ -1255,9 +1255,9 @@ Return system-wide punctuality, ETA model fit and the worst lines.
 System-wide on-time %, delay and ETA model fit, plus the worst Lines
 table -- read from the rows dbt/publish_punctuality_summary.py writes into
 QuestDB, with the same queries the dashboard's 'Punctuality & ETA models'
-row runs. Each worst-lines entry is one Line (operator, line) whose
-on-time count, median and p90 dbt took over its own journeys. The system
-median delay is still a journey-weighted average of the Lines' medians.
+row runs. The system figures are the one row dbt took over every journey
+at once; each worst-lines entry is one Line (operator, line) whose
+on-time count, median and p90 dbt took over its own journeys.
 
 **Returns**:
 
@@ -1758,6 +1758,9 @@ class PunctualitySystemSchema(Schema)
 ```
 
 System-wide on-time percentage and median delay.
+
+Both are taken over every journey at once, not averaged from the Lines'
+figures.
 
 <a id="schemas.PunctualityModelFitSchema"></a>
 

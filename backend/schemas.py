@@ -227,9 +227,17 @@ class MetricsSummaryResponseSchema(Schema):
 
 
 class PunctualitySystemSchema(Schema):
-    """System-wide on-time percentage and median delay."""
-    pct_on_time = fields.Float(allow_none=True)
-    median_delay_s = fields.Float(allow_none=True)
+    """System-wide on-time percentage and median delay.
+
+    Both are taken over every journey at once, not averaged from the Lines'
+    figures.
+    """
+    pct_on_time = fields.Float(
+        allow_none=True,
+        metadata={"description": "Share of all journeys that finished on time, in percent."})
+    median_delay_s = fields.Float(
+        allow_none=True,
+        metadata={"description": "Median journey-end lateness in seconds over all journeys."})
 
 
 class PunctualityModelFitSchema(Schema):
