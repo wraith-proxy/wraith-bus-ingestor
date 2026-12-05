@@ -619,7 +619,7 @@
     {
       "type": "stat",
       "title": "System on-time %",
-      "description": "Share of journeys classified on-time by line_punctuality's per-(line, direction, day_type, hour_band) median delay, weighted by journey volume and rolled up from dbt/publish_punctuality_summary.py. 'On-time' uses the DfT Traffic Commissioner standard for local bus services: 1 minute early to 5 minutes 59 seconds late. 95% is the statutory target operators are held to -- thresholds below match that, not a number picked for this dashboard.",
+      "description": "Share of journeys that finished on time, summed over every Line's real on-time count from the line_punctuality_summary dbt mart (Lines of 3+ journeys). 'On-time' uses the DfT Traffic Commissioner standard for local bus services: 1 minute early to 5 minutes 59 seconds late. 95% is the statutory target operators are held to -- thresholds below match that, not a number picked for this dashboard.",
       "gridPos": { "h": 4, "w": 6, "x": 0, "y": 49 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
       "targets": [
@@ -663,7 +663,7 @@
     {
       "type": "stat",
       "title": "System median delay",
-      "description": "Volume-weighted average of each line's median delay, from the same rollup as on-time %. Negative means the typical bus is running early, not late -- delay and lateness aren't the same thing here, and a negative number isn't necessarily good if it means stops are being missed early.",
+      "description": "Volume-weighted average of each Line's (operator, line) median delay, from the same rows as on-time %. Negative means the typical bus is running early, not late -- delay and lateness aren't the same thing here, and a negative number isn't necessarily good if it means stops are being missed early.",
       "gridPos": { "h": 4, "w": 6, "x": 6, "y": 49 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
       "targets": [
@@ -819,7 +819,7 @@
     {
       "type": "table",
       "title": "Worst lines by delay (latest build)",
-      "description": "Every line with at least 50 journeys in the latest build, worst median delay first. The 50-journey floor exists because rarely-run lines (school routes, a handful of trips a day) produce noisy medians from a handful of journeys -- see dbt/publish_punctuality_summary.py's per-line rollup for exactly what's being averaged and how.",
+      "description": "Every Line (Operator code + Line number, e.g. FBRI 2) with at least 50 journeys in the latest build, worst median delay first. A Line number alone names no Line: dozens of Operators run a 2. On-time %, median and p90 are taken over each Line's own journeys in the line_punctuality_summary dbt mart. The 50-journey floor exists because rarely-run Lines (school routes, a handful of trips a day) produce noisy medians from a handful of journeys.",
       "gridPos": { "h": 10, "w": 24, "x": 0, "y": 53 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
       "targets": [
@@ -828,7 +828,7 @@
           "datasource": { "type": "grafana-postgresql-datasource", "uid": "questdb" },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "select line, n_journeys, 100.0*on_time_journeys/n_journeys as pct_on_time, median_delay_s, p90_delay_s from line_punctuality_summary where timestamp=(select max(timestamp) from line_punctuality_summary) and n_journeys>=50 order by median_delay_s desc limit 25"
+          "rawSql": "select operator, line, n_journeys, 100.0*on_time_journeys/n_journeys as pct_on_time, median_delay_s, p90_delay_s from line_punctuality_summary where timestamp=(select max(timestamp) from line_punctuality_summary) and n_journeys>=50 order by median_delay_s desc limit 25"
         }
       ],
       "fieldConfig": {
