@@ -627,6 +627,165 @@ unit_tests:
         - {ping_ts: '2026-11-29 06:06:00', journey_key: 'OPA|1#1795932000000'}
         - {ping_ts: '2026-11-29 06:09:00', journey_key: 'OPA|1#1795932000000'}
 
+  # 3. A shuffle inside a stand (#123): the bus drives to 10:12, stands still
+  #    until 10:36, then shuffles about 200 m at 10:39 (still under 500 m from
+  #    where it was 9 minutes earlier) and stays there. The shuffle is not
+  #    running: last_moving_seq is the last driving ping, 10:12 (seq 5), not
+  #    the shuffle.
+
+  - name: segmentation_trim_ignores_a_shuffle_after_a_stand_with_repeats
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.0, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:12:00', lat: 51.036, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:15:00', lat: 51.036, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:18:00', lat: 51.036, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:21:00', lat: 51.036, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:24:00', lat: 51.036, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:27:00', lat: 51.036, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:30:00', lat: 51.036, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:33:00', lat: 51.036, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:36:00', lat: 51.036, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:39:00', lat: 51.0378, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:42:00', lat: 51.0378, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:45:00', lat: 51.0378, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:03:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:06:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:09:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:12:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:15:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:18:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:21:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:24:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:27:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:30:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:33:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:36:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:39:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:42:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:45:00', first_moving_seq: 2, last_moving_seq: 5}
+
+  - name: segmentation_trim_ignores_a_shuffle_after_a_stand_with_repeats_dropped
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.0, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:12:00', lat: 51.036, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:39:00', lat: 51.0378, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:03:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:06:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:09:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:12:00', first_moving_seq: 2, last_moving_seq: 5}
+        - {ping_ts: '2026-11-30 10:39:00', first_moving_seq: 2, last_moving_seq: 5}
+
+
+  # 3b. A slow approach is still moving (#123): the bus drives to 10:12, then
+  #     crawls into its terminus at about 2 km/h (90 m a bucket, so under 500 m
+  #     in 9 minutes, but never still within 200 m), then stops. The crawl is
+  #     running: last_moving_seq is the last crawl ping, 10:36 (seq 13).
+
+  - name: segmentation_trim_keeps_a_slow_approach_with_repeats
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.0, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:12:00', lat: 51.036, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:15:00', lat: 51.0368, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:18:00', lat: 51.0376, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:21:00', lat: 51.0384, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:24:00', lat: 51.0392, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:27:00', lat: 51.04, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:30:00', lat: 51.0408, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:33:00', lat: 51.0416, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:36:00', lat: 51.0424, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:39:00', lat: 51.0424, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:42:00', lat: 51.0424, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:45:00', lat: 51.0424, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:03:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:06:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:09:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:12:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:15:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:18:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:21:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:24:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:27:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:30:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:33:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:36:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:39:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:42:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:45:00', first_moving_seq: 2, last_moving_seq: 13}
+
+  - name: segmentation_trim_keeps_a_slow_approach_with_repeats_dropped
+    model: int_pings_segmented_to_journeys
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_bods__vehicle_pings')
+        rows:
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:00:00', lat: 51.0, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:03:00', lat: 51.009, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:06:00', lat: 51.018, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:09:00', lat: 51.027, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:12:00', lat: 51.036, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:15:00', lat: 51.0368, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:18:00', lat: 51.0376, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:21:00', lat: 51.0384, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:24:00', lat: 51.0392, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:27:00', lat: 51.04, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:30:00', lat: 51.0408, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:33:00', lat: 51.0416, lon: -1.0}
+          - {operator: OPA, bus_id: '1', line: '10', ping_ts: '2026-11-30 10:36:00', lat: 51.0424, lon: -1.0}
+    expect:
+      rows:
+        - {ping_ts: '2026-11-30 10:00:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:03:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:06:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:09:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:12:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:15:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:18:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:21:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:24:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:27:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:30:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:33:00', first_moving_seq: 2, last_moving_seq: 13}
+        - {ping_ts: '2026-11-30 10:36:00', first_moving_seq: 2, last_moving_seq: 13}
+
+
   # Surviving journeys (#122). A journey survives into
   # int_journeys_shaped_and_directed by how long it ran, not by how many
   # pings it has: a repeat never moves, so dropping repeats leaves the

@@ -95,6 +95,9 @@
                       less than 500 m apart.
   A split is was_standing and not is_standing: it had stood for 9 minutes up
   to the previous bucket, and this ping has left.
+  The journey trim (first/last_moving_seq) uses a tighter was_still
+  (within 200 m over the same 9 minutes) so a shuffle after a stand is not
+  running but a slow crawl is (#123).
   Ceilings: stood still = less than 500 m over 9 minutes. A bus crawling
   below 3.3 km/h for nine solid minutes in extreme congestion will be split
   in two; that loses a little data but corrupts none.
@@ -288,7 +291,14 @@ with_step as (
         (
             pos_asof_3 is not null and pos_asof_12 is not null
             and {{ haversine_km('pos_asof_12.lat', 'pos_asof_12.lon', 'pos_asof_3.lat', 'pos_asof_3.lon') }} < 0.5
-        ) as was_standing
+        ) as was_standing,
+        -- Stood within 200 m for the 9 minutes up to the previous bucket (GPS
+        -- drift at a stand can exceed 100 m); a tighter notion than
+        -- was_standing, used only by the trim (#123).
+        (
+            pos_asof_3 is not null and pos_asof_12 is not null
+            and {{ haversine_km('pos_asof_12.lat', 'pos_asof_12.lon', 'pos_asof_3.lat', 'pos_asof_3.lon') }} < 0.2
+        ) as was_still
     from with_previous
 
 ),
@@ -407,11 +417,16 @@ final as (
         -- regression absorbs into a large positive intercept. Marking the first
         -- and last genuinely moving ping lets int_journeys_shaped_and_directed
         -- trim both ends.
-        -- Ceiling: moving = at least 50 m in a 3-minute bucket (~1 km/h).
+        -- A hop counts as moving unless it is a shuffle (under 500 m) right
+        -- after a stand (still within 200 m for 9 minutes), and it must be at
+        -- least 50 m (~1 km/h) in a 3-minute bucket (#123). `not is_standing`
+        -- was tried and rejected: is_standing (under 500 m in 9 min) also
+        -- matches slow driving into a terminus (replay 30 Nov: -3.65%
+        -- surviving journeys vs -0.72%).
         -- Measured effect of trimming: r2 0.52 -> 0.69, intercept 1060s -> 749s.
-        min(ping_seq) filter (where hop_km >= 0.05)
+        min(ping_seq) filter (where hop_km >= 0.05 and not (was_still and hop_km < 0.5))
             over (partition by journey_key) as first_moving_seq,
-        max(ping_seq) filter (where hop_km >= 0.05)
+        max(ping_seq) filter (where hop_km >= 0.05 and not (was_still and hop_km < 0.5))
             over (partition by journey_key) as last_moving_seq
     from measured
 

@@ -45,7 +45,9 @@ models:
       - name: first_moving_seq
         description: >
           ping_seq of the first ping at which the bus was actually moving
-          (>= 50 m in a bucket). NULL if the journey never moved at all.
+          (>= 50 m in a bucket, unless it is a shuffle under 500 m right after
+          a stand, i.e. the bus was still within 200 m for the 9 minutes up
+          to the previous bucket). NULL if the journey never moved at all.
       - name: last_moving_seq
         description: >
           ping_seq of the last moving ping. int_journeys_shaped_and_directed
