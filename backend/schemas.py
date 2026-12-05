@@ -196,13 +196,9 @@ class LineRefSchema(Schema):
 
 
 class SearchResponseSchema(Schema):
-    """Response of GET /search: matching localities, lines and bus ids."""
+    """Response of GET /search: matching localities, Lines and bus ids."""
     query = fields.String()
     matches = fields.List(fields.Nested(SearchMatchSchema))
-    lines = fields.List(fields.String(), metadata={
-        "deprecated": True,
-        "description": "Deprecated: Line numbers only, which are ambiguous "
-                        "across Operators. Use line_refs."})
     line_refs = fields.List(fields.Nested(LineRefSchema), metadata={
         "description": "Each matching live Line named by Operator + Line "
                         "number, sorted by line then operator (#135)."})

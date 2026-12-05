@@ -1154,16 +1154,16 @@ def test_search_matches_line_number_directly():
     real_live_buses = app.live_buses
     try:
         app.live_buses = lambda bus_id=None: [
-            {'bus_id': 'B1', 'line': 'X93'},
-            {'bus_id': 'B2', 'line': 'X93'},
-            {'bus_id': 'B3', 'line': '12'},
+            {'bus_id': 'B1', 'line': 'X93', 'operator': 'FBRI'},
+            {'bus_id': 'B2', 'line': 'X93', 'operator': 'FBRI'},
+            {'bus_id': 'B3', 'line': '12', 'operator': 'FBRI'},
         ]
         client = app.app.test_client()
         r = client.get('/search', query_string={'q': 'x93'})
         assert r.status_code == 200
         body = r.get_json()
         assert body['matches'] == []
-        assert body['lines'] == ['X93']
+        assert body['line_refs'] == [{'operator': 'FBRI', 'line': 'X93'}]
         assert body['bus_ids'] == ['B1', 'B2']
     finally:
         app.live_buses = real_live_buses
@@ -1171,8 +1171,8 @@ def test_search_matches_line_number_directly():
 
 def test_search_names_each_line_by_operator():
     """Line "2" run by two Operators is two Lines: line_refs names each by
-    Operator + number, while the legacy `lines` stays numbers only. Rows with
-    no Operator are skipped."""
+    Operator + number. Rows with no Operator are skipped. The bare-number
+    `lines` field is gone (#141), since it merged Lines across Operators."""
     real_live_buses = app.live_buses
     try:
         app.live_buses = lambda bus_id=None: [
@@ -1187,6 +1187,7 @@ def test_search_names_each_line_by_operator():
         body = client.get('/search', query_string={'q': '2'}).get_json()
         assert body['matches'] == []          # one character: the empty shortcut
         assert body['line_refs'] == []
+        assert 'lines' not in body
         body = client.get('/search', query_string={'q': '25'}).get_json()
         assert body['line_refs'] == [{'operator': 'BEVC', 'line': '25'}]
         # Searches need two characters, so the shared number is "22".
@@ -1198,7 +1199,7 @@ def test_search_names_each_line_by_operator():
             {'bus_id': 'B5', 'line': '9', 'operator': 'BEVC'},
         ]
         body = client.get('/search', query_string={'q': '22'}).get_json()
-        assert body['lines'] == ['22']
+        assert 'lines' not in body
         assert body['line_refs'] == [{'operator': 'ANEA', 'line': '22'},
                                      {'operator': 'TFLO', 'line': '22'}]
     finally:

@@ -146,7 +146,7 @@ replace the two marts that used to infer routes from pings.
 | `gtfs_route_patterns` | Each distinct stop sequence of a line, with `trip_share` |
 | `gtfs_route_stops` | The ordered stops of each pattern, with scheduled seconds from the first |
 | `gtfs_line_alias` | Reviewed live-label to timetable-label aliases (learned rows only if hand-accepted) |
-| `gtfs_line_localities` | Which lines call in which localities; the join behind `/search` |
+| `gtfs_line_localities` | Which Lines (Operator + Line number) call in which localities; the join behind `/search` |
 
 The structural limit is in the contract's `limitations`: **BODS GTFS has no TfL**,
 so London has stop positions but no route, next stop or line search. The

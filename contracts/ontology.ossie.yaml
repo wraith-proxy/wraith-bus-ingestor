@@ -372,8 +372,8 @@ ontology:
       Published, not observed: a line serves a locality because the timetable
       has it calling at a stop there (since ADR-0008; it used to be inferred from
       pings). This is the link the place-search feature traverses. Empty for
-      London. Joined through the timetable's gtfs_line_localities (line,
-      locality_norm), which also carries n_stops (see stopsInLocality).
+      London. Joined through the timetable's gtfs_line_localities (operator,
+      line, locality_norm), which also carries n_stops (see stopsInLocality).
     roles:
     - concept: Locality
     verbalizes:

@@ -98,6 +98,10 @@ def test_route_endpoint_reads_the_timetable_first():
 
 
 def test_search_finds_lines_through_the_timetable():
+    """The timetable says OP1's 88 serves Ashton, so OP1's 88 buses are named,
+    including the ones the live feed spells "cot". OP2 also runs a 88, but not
+    through Ashton: its bus is not named, and neither is a Line that does not
+    call there."""
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, 'gtfs.duckdb')
         _build(path)
@@ -106,11 +110,18 @@ def test_search_finds_lines_through_the_timetable():
         marts['localities'] = [{'locality': 'Ashton', 'locality_norm': 'ASHTON',
                                 'lat': 53.5, 'lon': -2.2, 'n_stops': 3}]
         real, real_marts = app.live_buses, app.get_marts
-        app.live_buses = lambda *a, **k: []
+        app.live_buses = lambda *a, **k: [
+            {'bus_id': 'b1', 'line': '88', 'operator': 'OP1'},
+            {'bus_id': 'b2', 'line': '88', 'operator': 'OP2'},
+            {'bus_id': 'b3', 'line': 'cot', 'operator': 'OP1'},
+            {'bus_id': 'b4', 'line': '77', 'operator': 'OP1'},
+        ]
         app.get_marts = lambda: marts
         try:
             body = app.app.test_client().get('/search', query_string={'q': 'ashton'}).get_json()
-            assert body['lines'] == ['88', '9']
+            assert body['line_refs'] == [{'operator': 'OP1', 'line': '88'},
+                                         {'operator': 'OP1', 'line': 'cot'}]
+            assert body['bus_ids'] == ['b1', 'b3']
         finally:
             app.live_buses, app.get_marts = real, real_marts
 

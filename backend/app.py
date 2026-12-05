@@ -1937,20 +1937,22 @@ def route(args):
 @search_blp.arguments(schemas.SearchQuerySchema, location='query')
 @search_blp.response(200, schemas.SearchResponseSchema)
 def search(args):
-    """GET /search: localities, lines and bus ids matching free text.
+    """GET /search: localities, Lines and bus ids matching free text.
 
     Args:
         args: Validated query arguments; "q" is the search text.
 
     Returns:
-        Dict with query, matches, lines, line_refs and bus_ids; empty lists for
-            under two normalised characters. `lines` is Line numbers only and
-            deprecated; `line_refs` names each matching live Line by Operator and
-            number, sorted by line then operator, skipping rows with no Operator.
+        Dict with query, matches, line_refs and bus_ids; empty lists for under
+            two normalised characters. `line_refs` names each matching live Line
+            by Operator and number, sorted by line then operator: Lines the
+            timetable has calling at a matched locality, plus live Lines whose
+            number starts with the query. `bus_ids` are the live buses on those
+            Lines. Rows with no Operator are skipped.
     """
     raw = args.get('q', '')
     norm = normalise_query(raw)
-    empty = {"query": raw, "matches": [], "lines": [], "line_refs": [], "bus_ids": []}
+    empty = {"query": raw, "matches": [], "line_refs": [], "bus_ids": []}
     if len(norm) < 2:
         return empty
 
@@ -1973,40 +1975,35 @@ def search(args):
         if len(matches) >= 8:
             break
 
-    lines = set()
+    # Lines are (operator, line) pairs throughout: a number alone would match
+    # every Operator's Line with that number.
+    wanted = set()
     timetable = gtfs.line_localities([m['locality_norm'] for m in matches])
     for m in matches:
-        lines |= timetable.get(m['locality_norm'], set())
+        wanted |= timetable.get(m['locality_norm'], set())
 
     live = []
     try:
         live = live_buses()
     except Exception as exc:
         log_once('qdb-search', f'questdb unavailable for search: {exc}')
+    live_pairs = {(r['operator'], r['line']) for r in live
+                  if r.get('operator') and r.get('line')}
 
     # A rider searching a service number (e.g. "X93") has no locality in
     # mind at all -- the locality loop above never fires for that query, so
     # match live line codes directly too, independent of it.
     query_upper = raw.strip().upper()
     if query_upper:
-        live_lines = {r['line'] for r in live if r.get('line')}
-        lines |= {ln for ln in live_lines
-                  if ln.upper() == query_upper or ln.upper().startswith(query_upper)}
+        wanted |= {(op, ln) for op, ln in live_pairs if ln.upper().startswith(query_upper)}
 
-    lines = sorted(x for x in lines if x)
+    wanted &= live_pairs
+    bus_ids = sorted({r['bus_id'] for r in live
+                      if (r.get('operator'), r.get('line')) in wanted})
+    line_refs = [{"operator": op, "line": ln}
+                 for ln, op in sorted((ln, op) for op, ln in wanted)]
 
-    bus_ids = []
-    line_refs = []
-    if lines:
-        wanted = set(lines)
-        bus_ids = sorted({r['bus_id'] for r in live if r.get('line') in wanted})
-        pairs = {(r['operator'], r['line']) for r in live
-                 if r.get('line') in wanted and r.get('operator')}
-        line_refs = [{"operator": op, "line": ln}
-                     for ln, op in sorted((ln, op) for op, ln in pairs)]
-
-    return {"query": raw, "matches": matches, "lines": lines, "line_refs": line_refs,
-            "bus_ids": bus_ids}
+    return {"query": raw, "matches": matches, "line_refs": line_refs, "bus_ids": bus_ids}
 
 
 # The marts are rebuilt by a nightly dbt/build.sh. Never assume they are fresh:
