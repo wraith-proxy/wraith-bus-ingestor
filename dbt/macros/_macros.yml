@@ -126,3 +126,11 @@ macros:
     arguments:
       - name: delay_expr
         description: Journey-end lateness in seconds, positive late.
+
+  - name: punctuality_figures
+    description: >
+      The four columns both punctuality summary marts select over
+      int_journey_delays' delay_s: n_journeys, on_time_journeys (by
+      is_on_time), median_delay_s and p90_delay_s. line_punctuality_summary
+      and system_punctuality_summary differ only in their group by. Takes no
+      arguments.

@@ -8,10 +8,7 @@
 #}
 
 select
-    cast(count(*) as bigint)                                          as n_journeys,
-    cast(count(*) filter (where {{ is_on_time('delay_s') }}) as bigint) as on_time_journeys,
-    cast(median(delay_s) as double)                                   as median_delay_s,
-    cast(quantile_cont(delay_s, 0.9) as double)                       as p90_delay_s
+    {{ punctuality_figures() }}
 from {{ ref('int_journey_delays') }}
 -- The same 3-journey floor as the per-Line marts; it also means no journeys
 -- at all publish no row, rather than one row of NULLs.

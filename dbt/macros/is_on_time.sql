@@ -9,3 +9,11 @@
 {% macro is_on_time(delay_expr) -%}
 ({{ delay_expr }} between -60 and 359)
 {%- endmacro %}
+
+{# The four figures both punctuality summary marts select, over int_journey_delays' delay_s. #}
+{% macro punctuality_figures() -%}
+    cast(count(*) as bigint)                                            as n_journeys,
+    cast(count(*) filter (where {{ is_on_time('delay_s') }}) as bigint) as on_time_journeys,
+    cast(median(delay_s) as double)                                     as median_delay_s,
+    cast(quantile_cont(delay_s, 0.9) as double)                         as p90_delay_s
+{%- endmacro %}
