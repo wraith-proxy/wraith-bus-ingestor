@@ -5,6 +5,8 @@ drift test covers those). Gate: non-blank code lines (SQL block comments, Jinja
 {# #} comments and -- line comments stripped). Growth fails; a measured count
 below the baseline also fails until the baseline is lowered, so shrunk SQL cannot
 quietly regrow. Lower it with: python3 ops/sql_ratchet.py --update
+A change that needs new SQL raises it the same way, in the commit that adds the
+SQL, saying why (ADR-0011 item 9).
 Raw line count is recorded in the baseline for context but does not gate.
 
 This module reads .sql files and the baseline file. It must never run SQL or
@@ -135,7 +137,9 @@ def check(roots, baseline):
     if code > base_code:
         return False, (
             f"SQL ratchet: {code} code lines exceed baseline {base_code} "
-            f"(raw {raw}, baseline raw {base_raw})."
+            f"(raw {raw}, baseline raw {base_raw}). If the change needs this SQL, raise the "
+            "baseline with: python3 ops/sql_ratchet.py --update, and say why in the commit "
+            "(ADR-0011 item 9)."
         )
     if code < base_code:
         return False, (
