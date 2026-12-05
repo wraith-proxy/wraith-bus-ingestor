@@ -417,18 +417,18 @@ def pick_model(models, operator, line, direction, day, band):
     """Best-matching eta_models row, most specific grain first.
 
     Grain is (operator, line, direction, day_type, hour_band); each fallback
-    row is refitted at its own grain rather than averaged.
+    row is refitted at its own grain rather than averaged. The ladder falls
+    back within the Operator -- from its own Line down to the Operator-wide
+    rows -- and only then to the single global row. No rung pools across
+    Operators, because a Line number is only meaningful inside one Operator.
 
-    Operator, direction and day are all allowed to miss. operator is NULL on
-    every ping before 2026-09-12, so the operator-specific rungs are skipped
-    entirely (not merely tried and missed) whenever the live bus has none --
-    trying them anyway would only ever hit a '*'-operator row, uselessly
-    labelled as if it were operator-specific. The marts' 'inbound'/'outbound'
-    is inferred from journey geometry over history that predates the schedule
+    Direction and day are allowed to miss. The marts' 'inbound'/'outbound' is
+    inferred from journey geometry over history that predates the schedule
     columns, so it need not agree with the live feed; and while the marts are
     being rebuilt they may carry no day_type at all, in which case every row
-    is filed under '*'. Any mismatch must fall through to a coarser grain
-    rather than yield no prediction.
+    is filed under '*'. A missing operator matches no operator rung and falls
+    through to the global row. Any mismatch must fall through to a coarser
+    grain rather than yield no prediction.
 
     Args:
         models: Mapping of grain keys to eta_models rows, as loaded from the marts.
@@ -441,23 +441,17 @@ def pick_model(models, operator, line, direction, day, band):
     Returns:
         The most specific matching row, or None when no grain matches.
     """
-    rungs = []
-    if operator:
-        rungs.extend([
-            ((operator, line, direction, day, band), 'operator+line+direction+day+hour_band'),
-            ((operator, line, direction, day, '*'), 'operator+line+direction+day'),
-            ((operator, line, direction, '*', band), 'operator+line+direction+hour_band'),
-            ((operator, line, direction, '*', '*'), 'operator+line+direction'),
-            ((operator, line, '*', '*', '*'), 'operator+line'),
-        ])
-    rungs.extend([
-        (('*', line, direction, day, band), 'line+direction+day+hour_band'),
-        (('*', line, direction, day, '*'), 'line+direction+day'),
-        (('*', line, direction, '*', band), 'line+direction+hour_band'),
-        (('*', line, direction, '*', '*'), 'line+direction'),
-        (('*', line, '*', '*', '*'), 'line'),
+    rungs = [
+        ((operator, line, direction, day, band), 'operator+line+direction+day+hour_band'),
+        ((operator, line, direction, day, '*'), 'operator+line+direction+day'),
+        ((operator, line, direction, '*', band), 'operator+line+direction+hour_band'),
+        ((operator, line, direction, '*', '*'), 'operator+line+direction'),
+        ((operator, line, '*', '*', '*'), 'operator+line'),
+        ((operator, '*', '*', day, band), 'operator+day+hour_band'),
+        ((operator, '*', '*', '*', band), 'operator+hour_band'),
+        ((operator, '*', '*', '*', '*'), 'operator'),
         (('*', '*', '*', '*', '*'), 'global'),
-    ])
+    ]
     for key, source in rungs:
         row = models.get(key)
         if row:
@@ -1785,7 +1779,8 @@ def route_stops_for_line(operator, line, direction):
     does not change for clients.
 
     Args:
-        operator: Operator code (NOC), or None.
+        operator: Operator code (NOC); required, a Line number is only
+            meaningful within one Operator.
         line: Published service number.
         direction: Requested direction, or None.
 
@@ -1803,7 +1798,8 @@ def route_stops_for_line(operator, line, direction):
 @buses_blp.arguments(schemas.RouteQuerySchema, location='query')
 @buses_blp.response(200, schemas.RouteResponseSchema)
 @buses_blp.alt_response(400, schema=schemas.ApiErrorSchema,
-                         description='Invalid line, direction, day_type or operator.')
+                         description='Invalid line, direction, day_type or operator, '
+                                     'or operator missing.')
 def route(args):
     """Return GeoJSON for drawing a line on the map.
 
@@ -1834,7 +1830,9 @@ def route(args):
         return jsonify({"error": "invalid direction"}), 400
     if day is not None and day not in DAY_TYPES:
         return jsonify({"error": "invalid day_type"}), 400
-    if operator is not None and not OPERATOR_RE.match(operator):
+    if operator is None:
+        return jsonify({"error": "operator is required"}), 400
+    if not OPERATOR_RE.match(operator):
         return jsonify({"error": "invalid operator"}), 400
 
     marts = get_marts()

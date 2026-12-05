@@ -168,7 +168,9 @@ class RouteQuerySchema(Schema):
     day_type = fields.String(required=False, metadata={
         "description": "Accepted for compatibility; currently ignored -- "
                         "patterns are not day-specific."})
-    operator = fields.String(required=False, metadata={"description": "NOC."})
+    operator = fields.String(required=False, load_default='', metadata={
+        "description": "NOC. Required (400 when missing or blank): a Line "
+                        "number is only meaningful within one Operator."})
 
 
 # ---------------------------------------------------------------------------
