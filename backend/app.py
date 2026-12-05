@@ -1937,20 +1937,20 @@ def route(args):
 @search_blp.arguments(schemas.SearchQuerySchema, location='query')
 @search_blp.response(200, schemas.SearchResponseSchema)
 def search(args):
-    """GET /search: localities, lines and bus ids matching free text.
+    """GET /search: localities, Lines and bus ids matching free text.
 
     Args:
         args: Validated query arguments; "q" is the search text.
 
     Returns:
-        Dict with query, matches, lines, line_refs and bus_ids; empty lists for
-            under two normalised characters. `lines` is Line numbers only and
-            deprecated; `line_refs` names each matching live Line by Operator and
-            number, sorted by line then operator, skipping rows with no Operator.
+        Dict with query, matches, line_refs and bus_ids; empty lists for under
+            two normalised characters. `line_refs` names each matching live Line
+            by Operator and number, sorted by line then operator, skipping rows
+            with no Operator.
     """
     raw = args.get('q', '')
     norm = normalise_query(raw)
-    empty = {"query": raw, "matches": [], "lines": [], "line_refs": [], "bus_ids": []}
+    empty = {"query": raw, "matches": [], "line_refs": [], "bus_ids": []}
     if len(norm) < 2:
         return empty
 
@@ -2005,8 +2005,7 @@ def search(args):
         line_refs = [{"operator": op, "line": ln}
                      for ln, op in sorted((ln, op) for op, ln in pairs)]
 
-    return {"query": raw, "matches": matches, "lines": lines, "line_refs": line_refs,
-            "bus_ids": bus_ids}
+    return {"query": raw, "matches": matches, "line_refs": line_refs, "bus_ids": bus_ids}
 
 
 # The marts are rebuilt by a nightly dbt/build.sh. Never assume they are fresh:

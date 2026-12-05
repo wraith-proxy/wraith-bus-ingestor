@@ -1171,7 +1171,7 @@ unexamined otherwise.
 def search(args)
 ```
 
-GET /search: localities, lines and bus ids matching free text.
+GET /search: localities, Lines and bus ids matching free text.
 
 **Arguments**:
 
@@ -1180,10 +1180,10 @@ GET /search: localities, lines and bus ids matching free text.
 
 **Returns**:
 
-  Dict with query, matches, lines, line_refs and bus_ids; empty lists for
-  under two normalised characters. `lines` is Line numbers only and
-  deprecated; `line_refs` names each matching live Line by Operator and
-  number, sorted by line then operator, skipping rows with no Operator.
+  Dict with query, matches, line_refs and bus_ids; empty lists for under
+  two normalised characters. `line_refs` names each matching live Line
+  by Operator and number, sorted by line then operator, skipping rows
+  with no Operator.
 
 <a id="app.marts_age_hours"></a>
 
@@ -1731,7 +1731,7 @@ A Line named by its Operator and its number.
 class SearchResponseSchema(Schema)
 ```
 
-Response of GET /search: matching localities, lines and bus ids.
+Response of GET /search: matching localities, Lines and bus ids.
 
 <a id="schemas.SearchQuerySchema"></a>
 
