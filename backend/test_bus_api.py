@@ -1169,6 +1169,42 @@ def test_search_matches_line_number_directly():
         app.live_buses = real_live_buses
 
 
+def test_search_names_each_line_by_operator():
+    """Line "2" run by two Operators is two Lines: line_refs names each by
+    Operator + number, while the legacy `lines` stays numbers only. Rows with
+    no Operator are skipped."""
+    real_live_buses = app.live_buses
+    try:
+        app.live_buses = lambda bus_id=None: [
+            {'bus_id': 'B1', 'line': '2', 'operator': 'TFLO'},
+            {'bus_id': 'B2', 'line': '2', 'operator': 'ANEA'},
+            {'bus_id': 'B3', 'line': '2', 'operator': 'ANEA'},
+            {'bus_id': 'B4', 'line': '2', 'operator': None},
+            {'bus_id': 'B5', 'line': '25', 'operator': 'BEVC'},
+            {'bus_id': 'B6', 'line': '9', 'operator': 'BEVC'},
+        ]
+        client = app.app.test_client()
+        body = client.get('/search', query_string={'q': '2'}).get_json()
+        assert body['matches'] == []          # one character: the empty shortcut
+        assert body['line_refs'] == []
+        body = client.get('/search', query_string={'q': '25'}).get_json()
+        assert body['line_refs'] == [{'operator': 'BEVC', 'line': '25'}]
+        # Searches need two characters, so the shared number is "22".
+        app.live_buses = lambda bus_id=None: [
+            {'bus_id': 'B1', 'line': '22', 'operator': 'TFLO'},
+            {'bus_id': 'B2', 'line': '22', 'operator': 'ANEA'},
+            {'bus_id': 'B3', 'line': '22', 'operator': 'ANEA'},
+            {'bus_id': 'B4', 'line': '22', 'operator': None},
+            {'bus_id': 'B5', 'line': '9', 'operator': 'BEVC'},
+        ]
+        body = client.get('/search', query_string={'q': '22'}).get_json()
+        assert body['lines'] == ['22']
+        assert body['line_refs'] == [{'operator': 'ANEA', 'line': '22'},
+                                     {'operator': 'TFLO', 'line': '22'}]
+    finally:
+        app.live_buses = real_live_buses
+
+
 def test_last_eta_is_per_vehicle_not_per_bus_id():
     """Operators mint their own vehicle refs, so two unrelated buses can share a
     bus_id. One bus's last-known ETA must never be served to the other."""

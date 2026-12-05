@@ -1943,12 +1943,14 @@ def search(args):
         args: Validated query arguments; "q" is the search text.
 
     Returns:
-        Dict with query, matches, lines and bus_ids; empty lists for under two
-            normalised characters.
+        Dict with query, matches, lines, line_refs and bus_ids; empty lists for
+            under two normalised characters. `lines` is Line numbers only and
+            deprecated; `line_refs` names each matching live Line by Operator and
+            number, sorted by line then operator, skipping rows with no Operator.
     """
     raw = args.get('q', '')
     norm = normalise_query(raw)
-    empty = {"query": raw, "matches": [], "lines": [], "bus_ids": []}
+    empty = {"query": raw, "matches": [], "lines": [], "line_refs": [], "bus_ids": []}
     if len(norm) < 2:
         return empty
 
@@ -1994,11 +1996,17 @@ def search(args):
     lines = sorted(x for x in lines if x)
 
     bus_ids = []
+    line_refs = []
     if lines:
         wanted = set(lines)
         bus_ids = sorted({r['bus_id'] for r in live if r.get('line') in wanted})
+        pairs = {(r['operator'], r['line']) for r in live
+                 if r.get('line') in wanted and r.get('operator')}
+        line_refs = [{"operator": op, "line": ln}
+                     for ln, op in sorted((ln, op) for op, ln in pairs)]
 
-    return {"query": raw, "matches": matches, "lines": lines, "bus_ids": bus_ids}
+    return {"query": raw, "matches": matches, "lines": lines, "line_refs": line_refs,
+            "bus_ids": bus_ids}
 
 
 # The marts are rebuilt by a nightly dbt/build.sh. Never assume they are fresh:

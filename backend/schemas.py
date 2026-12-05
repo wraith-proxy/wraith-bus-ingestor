@@ -186,11 +186,23 @@ class SearchMatchSchema(Schema):
     n_stops = fields.Integer(allow_none=True)
 
 
+class LineRefSchema(Schema):
+    """A Line named by its Operator and its number."""
+    operator = fields.String(metadata={"description": "NOC."})
+    line = fields.String(metadata={"description": "Published service number."})
+
+
 class SearchResponseSchema(Schema):
     """Response of GET /search: matching localities, lines and bus ids."""
     query = fields.String()
     matches = fields.List(fields.Nested(SearchMatchSchema))
-    lines = fields.List(fields.String())
+    lines = fields.List(fields.String(), metadata={
+        "deprecated": True,
+        "description": "Deprecated: Line numbers only, which are ambiguous "
+                        "across Operators. Use line_refs."})
+    line_refs = fields.List(fields.Nested(LineRefSchema), metadata={
+        "description": "Each matching live Line named by Operator + Line "
+                        "number, sorted by line then operator (#135)."})
     bus_ids = fields.List(fields.String())
 
 

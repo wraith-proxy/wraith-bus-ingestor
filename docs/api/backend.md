@@ -1180,8 +1180,10 @@ GET /search: localities, lines and bus ids matching free text.
 
 **Returns**:
 
-  Dict with query, matches, lines and bus_ids; empty lists for under two
-  normalised characters.
+  Dict with query, matches, lines, line_refs and bus_ids; empty lists for
+  under two normalised characters. `lines` is Line numbers only and
+  deprecated; `line_refs` names each matching live Line by Operator and
+  number, sorted by line then operator, skipping rows with no Operator.
 
 <a id="app.marts_age_hours"></a>
 
@@ -1710,6 +1712,16 @@ class SearchMatchSchema(Schema)
 ```
 
 One locality match in a search result.
+
+<a id="schemas.LineRefSchema"></a>
+
+### LineRefSchema
+
+```python
+class LineRefSchema(Schema)
+```
+
+A Line named by its Operator and its number.
 
 <a id="schemas.SearchResponseSchema"></a>
 
