@@ -17,7 +17,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: 3b8e5f2a-7c41-4d96-a0e3-1f6d92b4c805
 name: wraith_bus_ingestor_gtfs_timetable
-version: 1.0.0
+version: 2.0.0
 status: draft
 domain: transit
 tenant: ghost-stack
@@ -226,7 +226,7 @@ schema:
         arguments:
           properties: ['operator', 'line', 'locality_norm']
     properties:
-      - {id: gl_op, name: operator, logicalType: string, physicalType: VARCHAR, required: true, primaryKey: true, primaryKeyPosition: 1, description: NOC as the timetable spells it; gtfs_line_alias maps it to the live feed's spelling.}
+      - {id: gl_op, name: operator, logicalType: string, physicalType: VARCHAR, required: true, primaryKey: true, primaryKeyPosition: 1, description: NOC as the timetable spells it; gtfs_line_alias maps it to the live feed's spelling., customProperties: [{property: backfill, value: derive}]}
       - {id: gl_line, name: line, logicalType: string, physicalType: VARCHAR, required: true, primaryKey: true, primaryKeyPosition: 2}
       - {id: gl_norm, name: locality_norm, logicalType: string, physicalType: VARCHAR, required: true, primaryKey: true, primaryKeyPosition: 3, description: Same normalisation as the marts localities.locality_norm.}
       - {id: gl_locality, name: locality, logicalType: string, physicalType: VARCHAR}
