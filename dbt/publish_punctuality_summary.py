@@ -54,20 +54,28 @@ def esc_tag(val):
     return str(val).replace(" ", "_").replace(",", "_").replace("=", "_")
 
 
-def _punctuality_fields(n_journeys, on_time, median_s, p90_s):
+def _rows(con, table):
+    """Read every row of a mart as a dict keyed by column name."""
+    cursor = con.execute(f"select * from {table}")
+    names = [column[0] for column in cursor.description]
+    return [dict(zip(names, row)) for row in cursor.fetchall()]
+
+
+def _punctuality_fields(row):
     """Format one punctuality row's figures, unchanged, as ILP fields."""
     return (
-        f"n_journeys={int(n_journeys)}i,on_time_journeys={int(on_time)}i,"
-        f"median_delay_s={float(median_s)},p90_delay_s={float(p90_s)}"
+        f"n_journeys={int(row['n_journeys'])}i,"
+        f"on_time_journeys={int(row['on_time_journeys'])}i,"
+        f"median_delay_s={float(row['median_delay_s'])},"
+        f"p90_delay_s={float(row['p90_delay_s'])}"
     )
 
 
 def build_lines(con):
     """Turn the duckdb marts into ILP lines.
 
-    Kept separate from the
-    connection/POST so it can be exercised against any duckdb connection,
-    live or a fixture, without a real QuestDB.
+    Reads and formats only; publish() does the POST, so this runs against any
+    duckdb connection, live or a fixture, with no QuestDB.
 
     Args:
         con: An open duckdb connection with the line_punctuality_summary,
@@ -81,20 +89,14 @@ def build_lines(con):
     ts = int(datetime.now(UTC).timestamp() * 1_000_000_000)
     lines = []
 
-    per_line = con.execute(
-        "select operator, line, n_journeys, on_time_journeys, median_delay_s, p90_delay_s "
-        "from line_punctuality_summary"
-    ).fetchall()
-    for operator, line, *figures in per_line:
-        tags = f"operator={esc_tag(operator)},line={esc_tag(line)}"
-        lines.append(f"line_punctuality_summary,{tags} {_punctuality_fields(*figures)} {ts}")
+    line_summary_rows = _rows(con, "line_punctuality_summary")
+    for row in line_summary_rows:
+        tags = f"operator={esc_tag(row['operator'])},line={esc_tag(row['line'])}"
+        lines.append(f"line_punctuality_summary,{tags} {_punctuality_fields(row)} {ts}")
 
-    system = con.execute(
-        "select n_journeys, on_time_journeys, median_delay_s, p90_delay_s "
-        "from system_punctuality_summary"
-    ).fetchall()
-    for figures in system:
-        lines.append(f"system_punctuality_summary {_punctuality_fields(*figures)} {ts}")
+    system_summary_rows = _rows(con, "system_punctuality_summary")
+    for row in system_summary_rows:
+        lines.append(f"system_punctuality_summary {_punctuality_fields(row)} {ts}")
 
     avg_r2, weak_pct, avg_speed, n_models = con.execute(
         f"""

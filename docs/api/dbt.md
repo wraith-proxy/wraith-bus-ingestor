@@ -356,9 +356,8 @@ def build_lines(con)
 
 Turn the duckdb marts into ILP lines.
 
-Kept separate from the
-connection/POST so it can be exercised against any duckdb connection,
-live or a fixture, without a real QuestDB.
+Reads and formats only; publish() does the POST, so this runs against any
+duckdb connection, live or a fixture, with no QuestDB.
 
 **Arguments**:
 
