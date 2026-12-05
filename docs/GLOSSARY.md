@@ -29,8 +29,12 @@ A physical bus, identified by operator plus bus id.
 _Avoid_: bus (in model and metric names)
 
 **Operator**:
-The company running a vehicle, identified by its National Operator Code. Pooled estimates use `*` for "all operators"; rows from before the operator field existed form their own unnamed stream. The code is the only identity the feed gives, so a group trading under several codes counts as several operators, and a service run jointly by two operators counts as two lines.
+The company running a vehicle, identified by its National Operator Code. Rows from before the operator field existed form their own unnamed stream. The code is the only identity the feed gives, so a group trading under several codes counts as several operators, and a service run jointly by two operators counts as two lines.
 _Avoid_: company, NOC (as a synonym)
+
+**Operator-wide estimate**:
+An ETA model fitted over all of one Operator's Lines, used when the Line has too few journeys for its own. It never mixes Operators.
+_Avoid_: pooled estimate
 
 ### Services and timetables
 

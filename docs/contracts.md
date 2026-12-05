@@ -124,7 +124,7 @@ Key quality rules: `eta_models` must have >500 rows and no duplicate
 first hit on a lookup, so a duplicate makes the answer arbitrary); the
 global fallback row (`operator='*', line='*', direction='*', day_type='*',
 hour_band='*'`) must exist exactly once, since it's the last rung of the
-API's fallback chain; and every fitted grain's implied speed must fall in a
+API's fallback chain, and no other row has operator `'*'` (ADR-0015); and every fitted grain's implied speed must fall in a
 plausible range, so a regression bug can't silently publish a
 mathematically-valid but physically-absurd prediction.
 

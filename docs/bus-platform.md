@@ -130,24 +130,21 @@ in km/h. Fitted per-grain because pace genuinely varies by all four axes —
 e.g. the 192 outbound averages 14.7 km/h in the morning peak against
 19.2 km/h at night, and pooling those would predict neither well.
 
-Grains with too few observations fall back through eleven progressively
-coarser rungs, ending at a global network-average row that is always
-present. The operator-specific rungs only exist where operator is not
-null, so every pre-2026-09-12 ping can only ever feed the `'*'`-operator
-half of the chain — the original six-rung version this table used to be
-in full:
+Grains with too few observations fall back through nine progressively
+coarser rungs: first within the Line, then to all of the Operator's Lines,
+ending at a global network-average row that is always present. A fallback
+never mixes Operators before that last row (ADR-0015). Pings with no
+operator (before 2026-09-12) can only ever feed the global row.
 
 ```
-(operator, line, direction, day_type, hour_band)   this operator, the real thing
+(operator, line, direction, day_type, hour_band)   this Line, the real thing
 (operator, line, direction, day_type, '*')
 (operator, line, direction, '*',      hour_band)
 (operator, line, direction, '*',      '*')
 (operator, line, '*',       '*',      '*')
-('*',      line, direction, day_type, hour_band)
-('*',      line, direction, day_type, '*')
-('*',      line, direction, '*',      hour_band)
-('*',      line, direction, '*',      '*')
-('*',      line, '*',       '*',      '*')
+(operator, '*',  '*',       day_type, hour_band)   this Operator, all its Lines
+(operator, '*',  '*',       '*',      hour_band)
+(operator, '*',  '*',       '*',      '*')
 ('*',      '*',  '*',       '*',      '*')         always present
 ```
 

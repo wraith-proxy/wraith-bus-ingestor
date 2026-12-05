@@ -10,8 +10,8 @@ Compile the Ossie metrics in contracts/metrics.ossie.yaml to MetricFlow yaml.
 
 Deterministic: sorted keys, no timestamps, no locale or hash-seed dependence.
 Only validly aggregable metrics compile: no percentile or median, and any metric over
-the eta_models rollup table must filter `operatorRef != '*'`. Marts have no time column,
-so no semantic model carries an agg_time_dimension (ticket `52`). A composite primary
+the eta_models rollup table must filter `operatorRef <> '*' AND lineId <> '*'`. Marts have no
+time column, so no semantic model carries an agg_time_dimension (ticket `52`). A composite primary
 key becomes one concatenated primary entity (the converter rejects composite keys).
 
 This module reads only the Ossie yaml and writes only the generated MetricFlow

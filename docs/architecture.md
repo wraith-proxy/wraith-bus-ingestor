@@ -124,7 +124,7 @@ feed health with no new storage to invent.
 `system_punctuality_summary` (the same four figures in one untagged row
 for the whole system), both shipped unchanged from the marts of the same
 names, and `eta_model_summary` (one system-wide row: average r2, % of
-per-Operator-Line models with a weak fit, average modeled speed, model
+per-Operator-Line models (not the operator-wide or global fallback rows) with a weak fit, average modeled speed, model
 count), also shipped unchanged from its mart, after every publish. The
 punctuality and model-fit figures are computed in dbt, over each Line's own journeys
 and over every journey at once; "on-time" is the DfT Traffic
