@@ -283,6 +283,7 @@ datasets:
 - name: PunctualityProfile
   source: marts.line_punctuality
   primary_key:
+  - operatorRef
   - lineId
   - direction
   - dayType
@@ -291,6 +292,10 @@ datasets:
     it needs aimed times, which have only been captured since 2026-09-12, so it is legitimately empty
     on a fresh install.'
   fields:
+  - name: operatorRef
+    expression:
+      sql: operator
+    datatype: String
   - name: lineId
     expression:
       sql: line

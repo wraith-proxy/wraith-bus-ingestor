@@ -1252,12 +1252,12 @@ def metrics_punctuality()
 
 Return system-wide punctuality, ETA model fit and the worst lines.
 
-System-wide on-time %, delay and ETA model fit, plus the worst lines
-table -- the same rollup dbt/publish_punctuality_summary.py writes into
-QuestDB and the same queries the dashboard's 'Punctuality & ETA models'
-row runs. The per-line rollup is a volume-weighted approximation from
-grain-level medians, not a true per-journey percentage -- see that
-script's own docstring for what it does and doesn't measure.
+System-wide on-time %, delay and ETA model fit, plus the worst Lines
+table -- read from the rows dbt/publish_punctuality_summary.py writes into
+QuestDB, with the same queries the dashboard's 'Punctuality & ETA models'
+row runs. The system figures are the one row dbt took over every journey
+at once; each worst-lines entry is one Line (operator, line) whose
+on-time count, median and p90 dbt took over its own journeys.
 
 **Returns**:
 
@@ -1759,6 +1759,9 @@ class PunctualitySystemSchema(Schema)
 
 System-wide on-time percentage and median delay.
 
+Both are taken over every journey at once, not averaged from the Lines'
+figures.
+
 <a id="schemas.PunctualityModelFitSchema"></a>
 
 ### PunctualityModelFitSchema
@@ -1777,7 +1780,10 @@ Aggregate quality of the ETA models: R squared, weak-fit share and speed.
 class WorstLineSchema(Schema)
 ```
 
-One row of the worst-lines punctuality table.
+One Line of the worst-lines punctuality table.
+
+`operator` (the National Operator Code) and `line` (the Line number)
+together name the Line, e.g. "FBRI 2": a Line number alone does not.
 
 <a id="schemas.MetricsPunctualityResponseSchema"></a>
 

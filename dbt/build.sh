@@ -77,7 +77,7 @@ SERVED="wraith_bus_ingestor.duckdb"
 BUILD="wraith_bus_ingestor_build.duckdb"
 STAGED="wraith_bus_ingestor_staged.duckdb"
 
-MARTS=(eta_models localities line_punctuality)
+MARTS=(eta_models localities line_punctuality line_punctuality_summary system_punctuality_summary)
 
 # Low priority for everything heavy. `nice` is always present; `ionice` is not
 # (it needs util-linux and a supporting scheduler), so fall back gracefully.
@@ -217,7 +217,7 @@ if [[ "$test_rc" != "0" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Publish. Only the three marts are copied: the API reads nothing else, and the
+# Publish. Only the marts are copied: the API reads nothing else, and the
 # materialised intermediates are ~95% of the scratch file's size. Copying into
 # a fresh database rather than deleting from a copy of the old one is what
 # actually reclaims the space -- DuckDB does not shrink a file on DROP.

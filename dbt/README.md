@@ -66,7 +66,7 @@ QUESTDB_HTTP=http://localhost:9001 EXTRACT_DAYS=4 ../.venv/bin/python extract.py
 `dbt run` builds into **`wraith_bus_ingestor_build.duckdb`**, a scratch warehouse. Only
 once `dbt test` and the contract gate (`contracts/validate.py`, run by
 `build.sh` against the candidate marts) have both passed does `build.sh` copy
-the three marts into a fresh file and `mv` it over **`wraith_bus_ingestor.duckdb`**,
+the five marts into a fresh file and `mv` it over **`wraith_bus_ingestor.duckdb`**,
 which is the one Flask opens.
 
 This is not tidiness, it is scar tissue from real incidents:
@@ -176,13 +176,13 @@ retention window and must not be limited to a lookback slice.
 
 ### `models/marts/` — what Flask reads, tables
 
-Three tables whose names and columns are frozen in
+Five tables whose names and columns are frozen in
 `contracts/bus-marts.odcs.yaml`. They are plain, wide and boring on purpose:
 all the judgement happened upstream, and a mart is just the shape the
 application wants. They are real tables, not views, because a long-lived
 Flask process reads them over a read-only handle. Following the structure
 guide, they are named as plain entities (`eta_models`, `localities`,
-`line_punctuality`) rather than prefixed `mart_*`. (`line_stops` and
+`line_punctuality`, `line_punctuality_summary`, `system_punctuality_summary`) rather than prefixed `mart_*`. (`line_stops` and
 `line_localities` were removed in `bus-marts` 3.0.0; their job moved to the
 GTFS timetable, see `contracts/gtfs-timetable.odcs.yaml`.)
 

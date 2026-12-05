@@ -41,7 +41,7 @@ Flask API (read-only handle to wraith_bus_ingestor.duckdb, plus the GTFS timetab
   ├─ GET /search             — locality search
   ├─ GET /model-info         — marts freshness, model coverage, degraded-state note
   ├─ GET /metrics/summary    — the dashboard's headline numbers
-  └─ GET /metrics/punctuality — system-wide on-time %, model fit, worst lines
+  └─ GET /metrics/punctuality — system-wide on-time %, model fit, worst Lines (operator + line)
   ↓
 MapLibre map on slaycoach.quest/bus-map/ (in ghost-site)
 ```

@@ -2087,10 +2087,8 @@ def model_info():
 # client (web, Grafana, phone) rather than the phone learning QuestDB's wire
 # protocol just to draw the same numbers a second way.
 
-# DfT's Traffic Commissioner standard for local bus services -- see
-# dbt/publish_punctuality_summary.py, which computes on_time_journeys with
-# this same window before it ever reaches line_punctuality_summary. Not
-# re-derived here: this endpoint reads the column QuestDB already has.
+# A Line needs this many journeys to be ranked among the worst, so a school
+# route run a handful of times is not ranked on a handful of journeys.
 WORST_LINES_MIN_JOURNEYS = 50
 
 
@@ -2137,12 +2135,12 @@ def metrics_summary():
 def metrics_punctuality():
     """Return system-wide punctuality, ETA model fit and the worst lines.
 
-    System-wide on-time %, delay and ETA model fit, plus the worst lines
-    table -- the same rollup dbt/publish_punctuality_summary.py writes into
-    QuestDB and the same queries the dashboard's 'Punctuality & ETA models'
-    row runs. The per-line rollup is a volume-weighted approximation from
-    grain-level medians, not a true per-journey percentage -- see that
-    script's own docstring for what it does and doesn't measure.
+    System-wide on-time %, delay and ETA model fit, plus the worst Lines
+    table -- read from the rows dbt/publish_punctuality_summary.py writes into
+    QuestDB, with the same queries the dashboard's 'Punctuality & ETA models'
+    row runs. The system figures are the one row dbt took over every journey
+    at once; each worst-lines entry is one Line (operator, line) whose
+    on-time count, median and p90 dbt took over its own journeys.
 
     Returns:
         Dict with system, model_fit and worst_lines, or a tuple of a JSON error and
@@ -2150,17 +2148,17 @@ def metrics_punctuality():
     """
     try:
         system = qdb_rows(
-            "select 100.0*sum(on_time_journeys)/sum(n_journeys) as pct_on_time, "
-            "sum(median_delay_s*n_journeys)/sum(n_journeys) as median_delay_s "
-            "from line_punctuality_summary "
-            "where timestamp=(select max(timestamp) from line_punctuality_summary)"
+            "select 100.0*on_time_journeys/n_journeys as pct_on_time, median_delay_s "
+            "from system_punctuality_summary "
+            "where timestamp=(select max(timestamp) from system_punctuality_summary)"
         )
         model = qdb_rows(
             "select avg_r2, pct_weak_fit, avg_speed_kmh, n_models from eta_model_summary "
             "where timestamp=(select max(timestamp) from eta_model_summary)"
         )
         worst_lines = qdb_rows(
-            "select line, n_journeys, 100.0*on_time_journeys/n_journeys as pct_on_time, "
+            "select operator, line, n_journeys, "
+            "100.0*on_time_journeys/n_journeys as pct_on_time, "
             "median_delay_s, p90_delay_s from line_punctuality_summary "
             "where timestamp=(select max(timestamp) from line_punctuality_summary) "
             f"and n_journeys>={WORST_LINES_MIN_JOURNEYS} "

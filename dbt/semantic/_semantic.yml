@@ -65,9 +65,12 @@ semantic_models:
   - expr: line
     name: line
     type: categorical
+  - expr: operator
+    name: operator
+    type: categorical
   entities:
-  - expr: cast(line as varchar) || '|' || cast(direction as varchar) || '|' || cast(day_type as varchar)
-      || '|' || cast(hour_band as varchar)
+  - expr: cast(operator as varchar) || '|' || cast(line as varchar) || '|' || cast(direction as varchar)
+      || '|' || cast(day_type as varchar) || '|' || cast(hour_band as varchar)
     name: line_punctuality_key
     type: primary
   measures:

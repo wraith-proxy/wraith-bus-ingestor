@@ -598,8 +598,16 @@ ontology:
     Observed lateness at journey end for a line and temporal grain. Proposed
     rather than active: it needs aimed times, which have only been captured
     since 2026-09-12, so it is legitimately empty on a fresh install.
-  identify_by: [punctualityProfileForLine, direction, dayType, hourBand]
+  identify_by: [operatorRef, punctualityProfileForLine, direction, dayType, hourBand]
   relationships:
+  # A Line is (operator, line): a Line number alone names no Line, so the
+  # profile is keyed by Operator too, and there is no pooled '*' operator (#134).
+  - name: operatorRef
+    description: The operator whose Line the profile summarises. Never '*'.
+    roles:
+    - concept: OperatorRef
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} is observed for operator {OperatorRef}']
   # The old lineHasPunctualityProfile, reversed: declared on the many side.
   - name: punctualityProfileForLine
     description: The line whose lateness the profile summarises.

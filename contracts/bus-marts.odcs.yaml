@@ -15,7 +15,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: 9f2c4b10-5d6e-4a33-b0c1-6e8a5d3f1c47
 name: wraith_bus_ingestor_marts
-version: 3.1.1
+version: 4.2.0
 status: draft
 domain: transit
 tenant: ghost-stack
@@ -343,13 +343,15 @@ schema:
     physicalName: line_punctuality
     logicalType: object
     physicalType: table
-    businessName: Observed punctuality by line
+    businessName: Observed punctuality by Line
     description: >-
-      Historical lateness at journey end, per line and temporal grain. Requires
+      Historical lateness at journey end, per Line (operator, line) and temporal
+      grain. A Line number alone names no Line, so there are no pooled
+      '*'-operator rows; since 4.0.0 the grain leads with operator. Requires
       the aimed times the ingestor only began recording on 2026-09-12, so it
       covers a far shorter window than the other marts and may legitimately be
       empty on a fresh install.
-    dataGranularityDescription: One row per (line, direction, day_type, hour_band).
+    dataGranularityDescription: One row per (operator, line, direction, day_type, hour_band).
     quality:
       - id: punctuality_grain_unique
         metric: duplicateValues
@@ -357,7 +359,7 @@ schema:
         dimension: uniqueness
         severity: error
         arguments:
-          properties: ['line', 'direction', 'day_type', 'hour_band']
+          properties: ['operator', 'line', 'direction', 'day_type', 'hour_band']
       - id: punctuality_may_be_empty
         type: text
         dimension: completeness
@@ -367,34 +369,48 @@ schema:
           2026-09-12; before a full day has accumulated, zero rows is correct
           rather than a failure.
     properties:
+      - id: punc_operator
+        name: operator
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 1
+        description: >-
+          NOC of the operating company: half of what names the Line. Never
+          NULL and never '*'.
+        customProperties:
+          - property: backfill
+            value: derive
       - id: punc_line
         name: line
         logicalType: string
         physicalType: VARCHAR
         required: true
         primaryKey: true
-        primaryKeyPosition: 1
+        primaryKeyPosition: 2
+        description: line number; the Line is (operator, line)
       - id: punc_direction
         name: direction
         logicalType: string
         physicalType: VARCHAR
         required: true
         primaryKey: true
-        primaryKeyPosition: 2
+        primaryKeyPosition: 3
       - id: punc_day_type
         name: day_type
         logicalType: string
         physicalType: VARCHAR
         required: true
         primaryKey: true
-        primaryKeyPosition: 3
+        primaryKeyPosition: 4
       - id: punc_hour_band
         name: hour_band
         logicalType: string
         physicalType: VARCHAR
         required: true
         primaryKey: true
-        primaryKeyPosition: 4
+        primaryKeyPosition: 5
       - id: punc_median
         name: median_delay_s
         logicalType: number
@@ -411,6 +427,162 @@ schema:
         logicalType: integer
         physicalType: BIGINT
         semanticType: measure
+
+  # ---------------------------------------------------------------------------
+  - id: mart_line_punctuality_summary_obj
+    name: line_punctuality_summary
+    physicalName: line_punctuality_summary
+    logicalType: object
+    physicalType: table
+    businessName: Punctuality per Line
+    description: >-
+      One row per Line (operator, line): its journey count, its on-time count
+      and the median and 90th percentile of its journey-end lateness, all
+      taken over the Line's own journeys rather than rolled up from
+      line_punctuality's cells. On time is the DfT Traffic Commissioner
+      standard, 1 minute early to 5 minutes 59 seconds late, both ends
+      included, defined once in the is_on_time macro. Lines with fewer
+      than 3 journeys are left out. dbt/publish_punctuality_summary.py ships
+      these rows unchanged to QuestDB's line_punctuality_summary, which the
+      worst-lines list in the API and Grafana reads. Added in 4.1.0.
+    dataGranularityDescription: One row per (operator, line).
+    quality:
+      - id: line_summary_grain_unique
+        metric: duplicateValues
+        mustBe: 0
+        dimension: uniqueness
+        severity: error
+        arguments:
+          properties: ['operator', 'line']
+      - id: line_summary_may_be_empty
+        type: text
+        dimension: completeness
+        severity: info
+        description: >-
+          Deliberately NOT asserted non-empty, for the same reason as
+          line_punctuality: it reads the same per-journey rows.
+    properties:
+      - id: lps_operator
+        name: operator
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 1
+        description: >-
+          NOC of the operating company: half of what names the Line. Never
+          NULL and never '*'.
+      - id: lps_line
+        name: line
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 2
+        description: line number; the Line is (operator, line)
+      - id: lps_n
+        name: n_journeys
+        logicalType: integer
+        physicalType: BIGINT
+        required: true
+        semanticType: measure
+        description: Journeys the Line's figures are over. At least 3.
+      - id: lps_on_time
+        name: on_time_journeys
+        logicalType: integer
+        physicalType: BIGINT
+        required: true
+        semanticType: measure
+        description: >-
+          Journeys whose journey-end lateness was between -60 s and +359 s,
+          both included. A real count of journeys.
+      - id: lps_median
+        name: median_delay_s
+        logicalType: number
+        physicalType: DOUBLE
+        required: true
+        semanticType: measure
+        description: >-
+          Median seconds late at journey end over the Line's journeys
+          (interpolated, quantile_cont). Negative is early.
+      - id: lps_p90
+        name: p90_delay_s
+        logicalType: number
+        physicalType: DOUBLE
+        required: true
+        semanticType: measure
+        description: >-
+          90th percentile of seconds late at journey end over the Line's
+          journeys (interpolated, quantile_cont).
+
+  # ---------------------------------------------------------------------------
+  - id: mart_system_punctuality_summary_obj
+    name: system_punctuality_summary
+    physicalName: system_punctuality_summary
+    logicalType: object
+    physicalType: table
+    businessName: System-wide punctuality
+    description: >-
+      One row for the whole system: the journey count, the on-time count and
+      the median and 90th percentile of journey-end lateness, all taken over
+      every journey at once rather than averaged from line_punctuality_summary's
+      rows (an average of Line medians is no median). Journeys of Lines too
+      small for a row of their own still count here. On time is the same
+      window line_punctuality_summary counts with, 1 minute early to 5 minutes
+      59 seconds late, both ends included, defined once in the is_on_time
+      macro. dbt/publish_punctuality_summary.py ships the row unchanged to
+      QuestDB's system_punctuality_summary, which the API's system figures and
+      the Grafana headline panels read. Added in 4.2.0.
+    dataGranularityDescription: One row for the whole system, or none.
+    quality:
+      - id: system_summary_at_most_one_row
+        metric: rowCount
+        mustBeLessOrEqualTo: 1
+        dimension: uniqueness
+        severity: error
+      - id: system_summary_may_be_empty
+        type: text
+        dimension: completeness
+        severity: info
+        description: >-
+          Deliberately NOT asserted non-empty, for the same reason as
+          line_punctuality: it reads the same per-journey rows. Fewer than 3
+          journeys in all publish no row.
+    properties:
+      - id: sps_n
+        name: n_journeys
+        logicalType: integer
+        physicalType: BIGINT
+        required: true
+        semanticType: measure
+        description: Journeys the system figures are over. At least 3.
+      - id: sps_on_time
+        name: on_time_journeys
+        logicalType: integer
+        physicalType: BIGINT
+        required: true
+        semanticType: measure
+        description: >-
+          Journeys whose journey-end lateness was between -60 s and +359 s,
+          both included. A real count of journeys.
+      - id: sps_median
+        name: median_delay_s
+        logicalType: number
+        physicalType: DOUBLE
+        required: true
+        semanticType: measure
+        description: >-
+          Median seconds late at journey end over all journeys (interpolated,
+          quantile_cont). Negative is early.
+      - id: sps_p90
+        name: p90_delay_s
+        logicalType: number
+        physicalType: DOUBLE
+        required: true
+        semanticType: measure
+        description: >-
+          90th percentile of seconds late at journey end over all journeys
+          (interpolated, quantile_cont).
 
 slaProperties:
   - property: frequency

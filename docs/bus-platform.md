@@ -78,8 +78,8 @@ layers, each doing exactly one job:
   rebuilds them. Stop matching and stop sequences are no longer
   built here: ADR-0008 replaced them with the published GTFS timetable, read by
   the API from `gtfs.duckdb` (`contracts/gtfs-timetable.odcs.yaml`).
-- **`models/marts/`** — three tables, frozen by `contracts/bus-marts.odcs.yaml`,
-  read by the Flask API: `eta_models`, `line_punctuality`, `localities`. Named as plain entities rather than
+- **`models/marts/`** — five tables, frozen by `contracts/bus-marts.odcs.yaml`,
+  read by the Flask API and the punctuality publisher: `eta_models`, `line_punctuality`, `line_punctuality_summary`, `system_punctuality_summary`, `localities`. Named as plain entities rather than
   `mart_*`-prefixed, per dbt's own structure guide. Real tables, not
   views — a long-lived Flask process reads them over a read-only handle.
 

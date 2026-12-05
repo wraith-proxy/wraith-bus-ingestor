@@ -115,3 +115,22 @@ macros:
       hold one row per cell or journey per day where the raw pings are ~13M
       rows a day, so they outlive the raw window, and QuestDB's hot window on
       the SSD, on purpose (ADR-0010). Takes no arguments.
+
+  - name: is_on_time
+    description: >
+      True when a journey-end lateness is on time by the DfT Traffic
+      Commissioner standard for local bus services: 1 minute early to 5
+      minutes 59 seconds late (-60 s to +359 s), both ends included. The one
+      definition of the window: line_punctuality_summary and
+      system_punctuality_summary both count on-time journeys with it (#138).
+    arguments:
+      - name: delay_expr
+        description: Journey-end lateness in seconds, positive late.
+
+  - name: punctuality_figures
+    description: >
+      The four columns both punctuality summary marts select over
+      int_journey_delays' delay_s: n_journeys, on_time_journeys (by
+      is_on_time), median_delay_s and p90_delay_s. line_punctuality_summary
+      and system_punctuality_summary differ only in their group by. Takes no
+      arguments.

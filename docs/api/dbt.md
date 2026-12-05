@@ -304,7 +304,7 @@ Publish the CSV named by argv[1], or the default CSV.
 
 ## publish\_punctuality\_summary
 
-Publish per-line punctuality and ETA model-fit summaries into QuestDB.
+Publish per-Line and system punctuality and ETA model-fit summaries into QuestDB.
 
 Run by build.sh right after the marts are published (mv'd to
 wraith_bus_ingestor.duckdb), so this reads the same file the API now
@@ -312,13 +312,13 @@ serves -- one authoritative snapshot, not the scratch build warehouse.
 
 QuestDB rather than the duckdb marts themselves, same reason as
 publish_run_results.py: duckdb has no wire protocol Grafana can reach.
-line_punctuality and eta_models are per (line, direction, day_type,
-hour_band) grain -- too fine to plot directly -- so this collapses each
-to one row per line (punctuality) or one row overall (model fit) before
-writing. That collapse is an approximation, not a re-derivation from raw
-per-journey delays (BODS/this pipeline never stores an actual per-journey
-delay, only the grain-level median/p90 dbt already computed), and the
-per-line comment below says exactly what it approximates.
+Punctuality is shipped, not computed: each row of the line_punctuality_summary
+mart, where dbt has already taken one Line's on-time count, median and p90
+over its own journeys, becomes one line_punctuality_summary row in QuestDB,
+tagged with its operator and line and otherwise unchanged; the one row of the
+system_punctuality_summary mart, taken by dbt over every journey at once,
+becomes one untagged system_punctuality_summary row. eta_models is collapsed
+to one row overall (model fit) before writing.
 
 Usage: publish_punctuality_summary.py [marts_path]. The marts file defaults to
 wraith_bus_ingestor.duckdb beside this script. Environment: QUESTDB_HTTP
@@ -354,22 +354,22 @@ Escape a value for use as an ILP tag.
 def build_lines(con)
 ```
 
-Turn the two duckdb marts into ILP lines.
+Turn the duckdb marts into ILP lines.
 
-Kept separate from the
-connection/POST so it can be exercised against any duckdb connection,
-live or a fixture, without a real QuestDB.
+Reads and formats only; publish() does the POST, so this runs against any
+duckdb connection, live or a fixture, with no QuestDB.
 
 **Arguments**:
 
-- `con` - An open duckdb connection with the line_punctuality and eta_models
-  marts.
+- `con` - An open duckdb connection with the line_punctuality_summary,
+  system_punctuality_summary and eta_models marts.
   
 
 **Returns**:
 
-  ILP lines: one line_punctuality_summary line per line, then one
-  eta_model_summary line.
+  ILP lines: one line_punctuality_summary line per Line (operator, line),
+  one system_punctuality_summary line (none when the mart is empty), then
+  one eta_model_summary line.
 
 <a id="publish_punctuality_summary.publish"></a>
 
