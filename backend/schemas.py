@@ -241,8 +241,17 @@ class PunctualityModelFitSchema(Schema):
 
 
 class WorstLineSchema(Schema):
-    """One row of the worst-lines punctuality table."""
-    line = fields.String(allow_none=True)
+    """One Line of the worst-lines punctuality table.
+
+    `operator` (the National Operator Code) and `line` (the Line number)
+    together name the Line, e.g. "FBRI 2": a Line number alone does not.
+    """
+    operator = fields.String(
+        allow_none=True,
+        metadata={"description": "National Operator Code; with line, it names the Line."})
+    line = fields.String(
+        allow_none=True,
+        metadata={"description": "Line number; the Line is (operator, line)."})
     n_journeys = fields.Integer(allow_none=True)
     pct_on_time = fields.Float(allow_none=True)
     median_delay_s = fields.Float(allow_none=True)

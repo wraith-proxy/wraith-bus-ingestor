@@ -1098,9 +1098,12 @@ def test_metrics_punctuality_parses_real_response_shape():
         {'columns': [{'name': 'avg_r2'}, {'name': 'pct_weak_fit'},
                      {'name': 'avg_speed_kmh'}, {'name': 'n_models'}],
          'dataset': [[0.8, 5.0, 22.0, 100]]},
-        {'columns': [{'name': 'line'}, {'name': 'n_journeys'}, {'name': 'pct_on_time'},
-                     {'name': 'median_delay_s'}, {'name': 'p90_delay_s'}],
-         'dataset': [['1', 100, 80.0, 60.0, 200.0]]},
+        # Two Lines share Line number "2"; only the Operator tells them apart.
+        {'columns': [{'name': 'operator'}, {'name': 'line'}, {'name': 'n_journeys'},
+                     {'name': 'pct_on_time'}, {'name': 'median_delay_s'},
+                     {'name': 'p90_delay_s'}],
+         'dataset': [['FBRI', '2', 100, 80.0, 60.0, 200.0],
+                     ['SCEY', '2', 50, 90.0, 30.0, 150.0]]},
     ]
     calls = iter(responses)
 
@@ -1120,8 +1123,10 @@ def test_metrics_punctuality_parses_real_response_shape():
         assert body['system'] == {'pct_on_time': 92.5, 'median_delay_s': -30.0}
         assert body['model_fit']['n_models'] == 100
         assert body['worst_lines'] == [
-            {'line': '1', 'n_journeys': 100, 'pct_on_time': 80.0,
-             'median_delay_s': 60.0, 'p90_delay_s': 200.0}
+            {'operator': 'FBRI', 'line': '2', 'n_journeys': 100, 'pct_on_time': 80.0,
+             'median_delay_s': 60.0, 'p90_delay_s': 200.0},
+            {'operator': 'SCEY', 'line': '2', 'n_journeys': 50, 'pct_on_time': 90.0,
+             'median_delay_s': 30.0, 'p90_delay_s': 150.0},
         ]
     finally:
         app.urllib.request.urlopen = real_urlopen
