@@ -106,9 +106,9 @@ which opens the file read-only. The API is not allowed to read anything in
 models are the producer's private business and may change without notice;
 anything in this contract may only change via a version bump.
 
-Five tables (`line_stops` and `line_localities` moved to the GTFS contract
+Six tables (`line_stops` and `line_localities` moved to the GTFS contract
 below in 3.0.0; `line_punctuality_summary` joined in 4.1.0 and
-`system_punctuality_summary` in 4.2.0):
+`system_punctuality_summary` in 4.2.0, `eta_model_summary` in 4.3.0):
 
 | Table | What it is |
 |---|---|
@@ -116,6 +116,7 @@ below in 3.0.0; `line_punctuality_summary` joined in 4.1.0 and
 | `line_punctuality` | Observed delay distribution per Line (operator, line) and grain |
 | `line_punctuality_summary` | One row per Line (operator, line): journeys, on-time journeys, median and p90 over its own journeys; shipped to QuestDB for the worst-lines list |
 | `system_punctuality_summary` | One row for the whole system: journeys, on-time journeys, median and p90 over every journey at once; shipped to QuestDB for the headline figures |
+| `eta_model_summary` | One row of ETA model fit over the real per-Operator-Line models (rollup rows excluded): average r2, % weak fit, average speed, model count; shipped to QuestDB for the model-fit panels |
 | `localities` | Locality gazetteer powering `/search` |
 
 Key quality rules: `eta_models` must have >500 rows and no duplicate
@@ -123,7 +124,7 @@ Key quality rules: `eta_models` must have >500 rows and no duplicate
 first hit on a lookup, so a duplicate makes the answer arbitrary); the
 global fallback row (`operator='*', line='*', direction='*', day_type='*',
 hour_band='*'`) must exist exactly once, since it's the last rung of the
-API's fallback chain; and every fitted grain's implied speed must fall in a
+API's fallback chain, and no other row has operator `'*'` (ADR-0015); and every fitted grain's implied speed must fall in a
 plausible range, so a regression bug can't silently publish a
 mathematically-valid but physically-absurd prediction.
 

@@ -87,9 +87,10 @@ The slope is the service's pace (seconds per km); invert it to get mean
 speed. Fitted per-grain because the 192 outbound runs 14.7 km/h in the
 morning peak and 19.2 km/h at night; pooling would predict neither.
 
-Thin grains fall back through eleven progressively coarser rungs — drop
-band, drop day pattern, drop direction, drop line, then repeat the whole
-chain without operator, ending at the network average. Every fallback is
+Thin grains fall back through nine progressively coarser rungs — drop
+band, drop day pattern, drop direction, then widen from the Line to all of
+its Operator's Lines, ending at the network average. A fallback never mixes
+Operators until that last row. Every fallback is
 refitted at that width, not averaged from finer rows: the nightly keeps
 per-day sufficient statistics and pools them, which gives the fit the raw
 pings would, to rounding ([ADR-0010](docs/adr/0010-eta-from-daily-statistics-and-3-day-hot-window.md)).

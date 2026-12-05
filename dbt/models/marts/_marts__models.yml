@@ -8,15 +8,15 @@ models:
 
       There is no model artefact to ship and no Python at inference time -- the
       coefficients ARE the table, and Flask predicts with one multiply and one
-      add. Eleven grains are emitted, each refitted at its own width rather
+      add. Nine grains are emitted, each refitted at its own width rather
       than averaged from the finer rows -- pooled from the per-day sufficient
       statistics in int_eta_daily_stats over the last history_days() days,
       which gives the line a fit over the raw pings would, to rounding
-      (ADR-0010): five operator-specific grains
-      (operator joined the key 2026-09-12, since a line number alone is not a
-      route) fall back to the original six line-only
-      grains, from (operator, line, direction, band) all the way down to
-      ('*', '*', '*', '*', '*'), and are guaranteed a hit.
+      (ADR-0010): five per-Line grains, from (operator, line, direction, day
+      type, band) down to (operator, line), fall back to three operator-wide
+      grains (all of one Operator's Lines) and finally to
+      ('*', '*', '*', '*', '*'), which is guaranteed a hit. A fallback never
+      pools across Operators before that last row (ADR-0015).
 
       A grain is only published if it has at least 200 observations, a positive
       slope, and an implied mean speed between 3 and 90 km/h. A grain that fails
@@ -25,14 +25,13 @@ models:
     columns:
       - name: operator
         description: >
-          National Operator Code, or '*' for a fit pooled across every
-          operator. Part of the primary key. Null in the source feed before
-          2026-09-12, so every pre-patch ping can only ever feed the '*' rows
-          -- there is no operator-specific rung for historical data, only the
-          six-grain chain this table used to be in full.
+          National Operator Code, or '*' on the global row only (the one fit
+          pooled across every Operator, ADR-0015). Part of the primary key.
+          Null in the source feed before 2026-09-12, so those pings can only
+          feed the global row. The operator-wide rungs have line '*'.
         tests: [not_null]
       - name: line
-        description: Service number, or '*' for the global fallback row. Part of the primary key.
+        description: Service number, or '*' for an operator-wide or the global fallback row. Part of the primary key.
         tests: [not_null]
       - name: direction
         description: >
@@ -251,4 +250,25 @@ models:
         tests: [not_null]
       - name: p90_delay_s
         description: 90th percentile journey-end lateness in seconds over all journeys.
+        tests: [not_null]
+
+  - name: eta_model_summary
+    description: >
+      How well the ETA models fit, one row, taken by dbt over eta_models and
+      shipped unchanged by dbt/publish_punctuality_summary.py to QuestDB's
+      eta_model_summary, which the Grafana model-fit panels read. Only the
+      real per-Operator-Line models count (operator <> '*' and line <> '*'):
+      the rollup rows fit the same pings again at a coarser grain, so counting
+      them would weight those pings twice (ADR-0011 item 6). With no real
+      model the row is still there, n_models 0 and the figures NULL. A weak
+      fit is r2 below the weak_fit_r2_cutoff var (0.5).
+    columns:
+      - name: avg_r2
+        description: Mean r2 over the counted models, one equal weight each. NULL with no models.
+      - name: pct_weak_fit
+        description: Percent (0-100) of the counted models with r2 below weak_fit_r2_cutoff. NULL with no models.
+      - name: avg_speed_kmh
+        description: Mean of the counted models' implied mean speed in km/h. NULL with no models.
+      - name: n_models
+        description: How many real per-Operator-Line models the figures are over. 0 with none.
         tests: [not_null]

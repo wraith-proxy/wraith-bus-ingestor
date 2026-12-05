@@ -75,11 +75,27 @@ def test_metric_over_rollup_table_requires_the_real_operator_filter():
         c.compile_model(m)
 
 
+def test_rollup_metric_filtering_only_the_operator_is_refused():
+    # Operator-wide rows have a real operator and line '*': they are rollups too.
+    c, m = _compiler(), _model()
+    m["metrics"].append(
+        {
+            "name": "half_filtered",
+            "expression": {
+                "sql": "SUM(TravelTimeModel.observations)"
+                " FILTER (WHERE TravelTimeModel.operatorRef <> '*')"
+            },
+        }
+    )
+    with pytest.raises(c.CompileError, match="lineId"):
+        c.compile_model(m)
+
+
 def test_rollup_metric_with_filter_compiles_with_the_filter():
     doc = yaml.safe_load(_compiler().compile_model(_model()))
     obs = next(x for x in doc["metrics"] if x["name"] == "eta_observations")
-    assert "!= '*'" in obs["filter"]
-    assert "operator" in obs["filter"]
+    assert "operator') }} <> '*'" in obs["filter"]
+    assert "line') }} <> '*'" in obs["filter"]
 
 
 def test_composite_primary_key_becomes_one_concatenated_entity():

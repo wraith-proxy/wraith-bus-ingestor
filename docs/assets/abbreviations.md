@@ -6,7 +6,8 @@
 *[position report]: One raw row from the live feed: where a vehicle says it is, polled about every 60 seconds
 *[Ping]: One vehicle's usable position in a 3-minute bucket; the unit segmentation works on
 *[Vehicle]: A physical bus, identified by operator plus bus id
-*[Operator]: The company running a vehicle, identified by its National Operator Code. Pooled estimates use * for "all operators"; rows from before the operator field existed form their own unnamed stream. The code is the only identity the feed gives, so a group trading under several codes counts as several operators, and a service run jointly by two operators counts as two lines
+*[Operator]: The company running a vehicle, identified by its National Operator Code. Rows from before the operator field existed form their own unnamed stream. The code is the only identity the feed gives, so a group trading under several codes counts as several operators, and a service run jointly by two operators counts as two lines
+*[Operator-wide estimate]: An ETA model fitted over all of one Operator's Lines, used when the Line has too few journeys for its own. It never mixes Operators
 *[Line number]: The label painted on the front of the bus, such as "42". Not unique: dozens of operators run a "2"
 *[Line]: An operator's service, identified by Operator plus Line number. A line number alone names no line
 *[Pattern]: An ordered sequence of stops that a line follows in the published timetable. Pattern ids are not stable across timetable refreshes

@@ -182,7 +182,7 @@ all the judgement happened upstream, and a mart is just the shape the
 application wants. They are real tables, not views, because a long-lived
 Flask process reads them over a read-only handle. Following the structure
 guide, they are named as plain entities (`eta_models`, `localities`,
-`line_punctuality`, `line_punctuality_summary`, `system_punctuality_summary`) rather than prefixed `mart_*`. (`line_stops` and
+`line_punctuality`, `line_punctuality_summary`, `system_punctuality_summary`, `eta_model_summary`) rather than prefixed `mart_*`. (`line_stops` and
 `line_localities` were removed in `bus-marts` 3.0.0; their job moved to the
 GTFS timetable, see `contracts/gtfs-timetable.odcs.yaml`.)
 
@@ -231,8 +231,8 @@ is why.** **The stop sequence is not a next-stop oracle, and I measured how far
 off it was.** Walk the stops of one `(operator, line, direction)` in `seq` order, sum
 the distance, divide by the route's real length — a correct sequence scores
 ~1. `line_stops` scores **6–9x** on a geographically coherent line and
-**200–480x** on a line whose number is reused across towns (pooled, `'*'`
-operator rows; the numbers predate operator joining the grain). The dominant
+**200–480x** on a line whose number is reused across towns (pooled across
+Operators; the numbers predate operator joining the grain). The dominant
 cause is that journeys on one line start in many different places (the 192
 outbound has 24 distinct start points: short workings, part-route runs, depot
 departures), so "seconds from origin" pools populations that are not
@@ -248,8 +248,9 @@ route *and* something in rural Lancashire. `operator` joined the grain of
 `line_stops`, `line_localities` and `eta_models` on 2026-09-12, the day it
 first became available in the feed (`line_stops` and `line_localities`, now
 removed, had it too), which fixes this for post-patch data: a real-operator
-row never merges unrelated routes. `eta_models` still falls back to the pooled
-(`'*'`-operator) grain for every line it has no operator-tagged history for.
+row never merges unrelated routes. `eta_models` no longer pools across
+Operators either (ADR-0015): a Line with too little history falls back to its
+Operator's operator-wide fit, then to the global row.
 
 **The clock is not UTC.** Every ping is *stored* in UTC, but every temporal
 *bucket* has to be local. The UK runs UTC+1 from late March to late October, so
@@ -377,8 +378,8 @@ formulas. That is the same line to rounding, so the raw pings no longer have
 to be kept for as long as the fit covers. `tests/assert_eta_stats_match_raw_fit.sql`
 checks both halves every run: the newest dates of `int_eta_daily_stats`,
 pooled per line and network-wide, against `regr_*` over the raw pings, and
-`eta_models`' own per-line and network rows against an independent pooling of
-every day `int_eta_daily_stats` holds.
+`eta_models`' own per-Operator and network rows against an independent pooling
+of every day `int_eta_daily_stats` holds.
 
 ### Why it is fitted per (operator, line, direction, day_type, hour_band)
 
@@ -392,7 +393,7 @@ sits above all of that, because a shared line number is not even the same
 physical service.
 
 Splitting five ways thins every cell, which is a real cost and is why the
-fallback chain below has eleven rungs rather than five.
+fallback chain below has nine rungs rather than five.
 
 The bands are frozen in `macros/hour_band.sql` and must match
 `backend/app.py` exactly. If they drift, every lookup silently misses its band
@@ -403,33 +404,34 @@ which is the worst kind.
 
 A lot of (operator, line, direction, day_type, hour_band) combinations have too
 few observations to fit anything trustworthy, and the API must never fail to
-find a model. So the same table is emitted at eleven widths, each strictly
+find a model. So the same table is emitted at nine widths, each strictly
 coarser:
 
 ```
-(operator, line, direction, day_type, hour_band)   this operator, the real thing
-(operator, line, direction, day_type, '*')         this operator, that day pattern
-(operator, line, direction, '*',      hour_band)   this operator, that time of day
-(operator, line, direction, '*',      '*')         this operator, the route
-(operator, line, '*',       '*',      '*')         this operator, the service number
-('*',      line, direction, day_type, hour_band)   any operator, the real thing
-('*',      line, direction, day_type, '*')         any operator, that day pattern
-('*',      line, direction, '*',      hour_band)   any operator, that time of day
-('*',      line, direction, '*',      '*')         any operator, the route, both times pooled
-('*',      line, '*',       '*',      '*')         any operator, the service number
+(operator, line, direction, day_type, hour_band)   this Line, the real thing
+(operator, line, direction, day_type, '*')         this Line, that day pattern
+(operator, line, direction, '*',      hour_band)   this Line, that time of day
+(operator, line, direction, '*',      '*')         this Line, the route
+(operator, line, '*',       '*',      '*')         this Line, the service number
+(operator, '*',  '*',       day_type, hour_band)   this Operator, all its Lines, the real thing
+(operator, '*',  '*',       '*',      hour_band)   this Operator, all its Lines, that time of day
+(operator, '*',  '*',       '*',      '*')         this Operator, all its Lines
 ('*',      '*',  '*',       '*',      '*')         the network average, always present
 ```
 
-Flask tries them in that order and is guaranteed a hit. The operator-specific
-rungs only exist where operator is not null, so every pre-2026-09-12 ping can
-only ever feed the `'*'`-operator rungs — the original six-rung chain this
-table used to be in full. Rungs 2/3 (and 7/8) are siblings rather than nested,
-and the order between them is a judgement: given a thin cell we would rather
-keep the day pattern and lose the hour than the reverse, because a Sunday
-fitted from weekday data is worse than a Sunday fitted across the whole day.
+Flask tries them in that order and is guaranteed a hit. A fallback never
+leaves the Operator until the last row, because a line number alone names no
+Line (ADR-0015); an operator-wide fit is a far better guess than the network
+average. The only row whose operator is `'*'` is the global one, and the
+operator-wide rungs only exist where operator is not null, so every
+pre-2026-09-12 ping can only ever feed the global row. Rungs 2/3 (and 6/7) are
+siblings rather than nested, and the order between them is a judgement: given
+a thin cell we would rather keep the day pattern and lose the hour than the
+reverse, because a Sunday fitted from weekday data is worse than a Sunday
+fitted across the whole day.
 
-The eleven fits are generated by a Jinja loop in `eta_models.sql` rather than
-written out eleven times — each entry lists which columns are real at that
+The nine fits are generated by a Jinja loop in `eta_models.sql` rather than
+written out nine times — each entry lists which columns are real at that
 grain and everything else becomes the literal `'*'`. **Every fallback is
 refitted at that width**, from the pooled daily statistics, which is the same
 fit the underlying pings would give — not averaged from the finer rows.

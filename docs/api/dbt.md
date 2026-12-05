@@ -317,8 +317,10 @@ mart, where dbt has already taken one Line's on-time count, median and p90
 over its own journeys, becomes one line_punctuality_summary row in QuestDB,
 tagged with its operator and line and otherwise unchanged; the one row of the
 system_punctuality_summary mart, taken by dbt over every journey at once,
-becomes one untagged system_punctuality_summary row. eta_models is collapsed
-to one row overall (model fit) before writing.
+becomes one untagged system_punctuality_summary row. The ETA model fit is
+shipped the same way: the one row of the eta_model_summary mart, where dbt has
+averaged r2 and speed and counted the weak fits over the real per-Operator-Line
+models, becomes one eta_model_summary row. This module does no arithmetic.
 
 Usage: publish_punctuality_summary.py [marts_path]. The marts file defaults to
 wraith_bus_ingestor.duckdb beside this script. Environment: QUESTDB_HTTP
@@ -362,14 +364,14 @@ duckdb connection, live or a fixture, with no QuestDB.
 **Arguments**:
 
 - `con` - An open duckdb connection with the line_punctuality_summary,
-  system_punctuality_summary and eta_models marts.
+  system_punctuality_summary and eta_model_summary marts.
   
 
 **Returns**:
 
   ILP lines: one line_punctuality_summary line per Line (operator, line),
   one system_punctuality_summary line (none when the mart is empty), then
-  one eta_model_summary line.
+  one eta_model_summary line (none when there is no model).
 
 <a id="publish_punctuality_summary.publish"></a>
 

@@ -286,18 +286,18 @@ def pick_model(models, operator, line, direction, day, band)
 Best-matching eta_models row, most specific grain first.
 
 Grain is (operator, line, direction, day_type, hour_band); each fallback
-row is refitted at its own grain rather than averaged.
+row is refitted at its own grain rather than averaged. The ladder falls
+back within the Operator -- from its own Line down to the Operator-wide
+rows -- and only then to the single global row. No rung pools across
+Operators, because a Line number is only meaningful inside one Operator.
 
-Operator, direction and day are all allowed to miss. operator is NULL on
-every ping before 2026-09-12, so the operator-specific rungs are skipped
-entirely (not merely tried and missed) whenever the live bus has none --
-trying them anyway would only ever hit a '*'-operator row, uselessly
-labelled as if it were operator-specific. The marts' 'inbound'/'outbound'
-is inferred from journey geometry over history that predates the schedule
+Direction and day are allowed to miss. The marts' 'inbound'/'outbound' is
+inferred from journey geometry over history that predates the schedule
 columns, so it need not agree with the live feed; and while the marts are
 being rebuilt they may carry no day_type at all, in which case every row
-is filed under '*'. Any mismatch must fall through to a coarser grain
-rather than yield no prediction.
+is filed under '*'. A missing operator matches no operator rung and falls
+through to the global row. Any mismatch must fall through to a coarser
+grain rather than yield no prediction.
 
 **Arguments**:
 
@@ -1112,7 +1112,8 @@ does not change for clients.
 
 **Arguments**:
 
-- `operator` - Operator code (NOC), or None.
+- `operator` - Operator code (NOC); required, a Line number is only
+  meaningful within one Operator.
 - `line` - Published service number.
 - `direction` - Requested direction, or None.
   
@@ -1132,7 +1133,8 @@ does not change for clients.
 @buses_blp.alt_response(
     400,
     schema=schemas.ApiErrorSchema,
-    description='Invalid line, direction, day_type or operator.')
+    description='Invalid line, direction, day_type or operator, '
+    'or operator missing.')
 def route(args)
 ```
 
@@ -1178,8 +1180,10 @@ GET /search: localities, lines and bus ids matching free text.
 
 **Returns**:
 
-  Dict with query, matches, lines and bus_ids; empty lists for under two
-  normalised characters.
+  Dict with query, matches, lines, line_refs and bus_ids; empty lists for
+  under two normalised characters. `lines` is Line numbers only and
+  deprecated; `line_refs` names each matching live Line by Operator and
+  number, sorted by line then operator, skipping rows with no Operator.
 
 <a id="app.marts_age_hours"></a>
 
@@ -1708,6 +1712,16 @@ class SearchMatchSchema(Schema)
 ```
 
 One locality match in a search result.
+
+<a id="schemas.LineRefSchema"></a>
+
+### LineRefSchema
+
+```python
+class LineRefSchema(Schema)
+```
+
+A Line named by its Operator and its number.
 
 <a id="schemas.SearchResponseSchema"></a>
 

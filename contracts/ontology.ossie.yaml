@@ -111,8 +111,9 @@ ontology:
     Local-time band. night 22:00-05:59, am_peak 06:00-09:59, inter 10:00-15:59,
     pm_peak 16:00-18:59, evening 19:00-21:59.
   requires: ["HourBand IN ('night', 'am_peak', 'inter', 'pm_peak', 'evening')"]
-# The pooled fallback rows of eta_models use '*' for "all". Journey and Vehicle
-# never do, so these are separate types and the strict enums above stay strict.
+# The operator-wide and global fallback rows of eta_models use '*' for "all".
+# Journey and Vehicle never do, so these are separate types and the strict
+# enums above stay strict.
 - concept: DirectionOrAll
   type: ValueType
   extends: [String]
@@ -526,7 +527,7 @@ ontology:
   identify_by: [operatorRef, travelTimeModelForLine, direction, dayType, hourBand]
   relationships:
   - name: operatorRef
-    description: The operator the model was fitted for, or '*' for the pooled fit across operators.
+    description: The operator the model was fitted for, or '*' on the global row only (ADR-0015).
     roles:
     - concept: OperatorRef
     multiplicity: ManyToOne
@@ -534,8 +535,8 @@ ontology:
   # The old lineHasTravelTimeModel, reversed: declared on the many side.
   - name: travelTimeModelForLine
     description: >-
-      The line the model was fitted for. '*' marks a pooled fallback row and is
-      not a published service number.
+      The line the model was fitted for. '*' marks an operator-wide or global
+      fallback row and is not a published service number.
     roles:
     - concept: Line
     multiplicity: ManyToOne

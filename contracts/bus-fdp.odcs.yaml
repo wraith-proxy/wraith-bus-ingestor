@@ -549,7 +549,7 @@ schema:
   physicalName: int_pings_measured_to_journey_end
   logicalType: object
   physicalType: table
-  description: 'The training set for the ETA regression: for every ping of every surviving journey, how far and how long was left to run. This is the whole modelling idea in one table. remaining_km is the independent variable, remaining_secs the dependent one. int_eta_daily_stats boils it down to six numbers per cell per date, and eta_models pools those at eleven widths (ADR-0010) -- the same fit as eleven GROUP BYs over this table would give.'
+  description: 'The training set for the ETA regression: for every ping of every surviving journey, how far and how long was left to run. This is the whole modelling idea in one table. remaining_km is the independent variable, remaining_secs the dependent one. int_eta_daily_stats boils it down to six numbers per cell per date, and eta_models pools those at nine widths (ADR-0010, ADR-0015) -- the same fit as nine GROUP BYs over this table would give.'
   dataGranularityDescription: One row per ping of a surviving journey, up to two short of its end.
   customProperties:
   - property: consumes

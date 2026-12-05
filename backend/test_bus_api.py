@@ -57,30 +57,37 @@ def test_rag_boundaries():
 
 
 def test_model_fallback_chain():
-    """The 11-rung grain walk: five operator-specific rungs, from
-    (operator, line, direction, day_type, hour_band) down to (operator, line),
-    then the original six line-only rungs from (line, direction, day_type,
-    hour_band) down to the global row -- direction and day are allowed to
-    miss throughout, operator only ever narrows or is skipped entirely."""
+    """The 9-rung grain walk: five rungs on the bus's own Line, then three
+    Operator-wide rungs, then global. The ladder falls back within the
+    Operator and never across: no rung pools Lines across Operators."""
     def row(tag):
         return {'slope_s_per_km': 1.0, 'intercept_s': 0.0, 'r2': 0.5, 'n_obs': 10, 'tag': tag}
     full = {
-        ('*', '88', 'inbound', 'weekday', 'am_peak'): row('exact'),
-        ('*', '88', 'inbound', 'weekday', '*'): row('dir_day'),
-        ('*', '88', 'inbound', '*', 'am_peak'): row('dir_band'),
-        ('*', '88', 'inbound', '*', '*'): row('dir'),
-        ('*', '88', '*', '*', '*'): row('line'),
+        ('BEVC', '88', 'inbound', 'weekday', 'am_peak'): row('exact'),
+        ('BEVC', '88', 'inbound', 'weekday', '*'): row('dir_day'),
+        ('BEVC', '88', 'inbound', '*', 'am_peak'): row('dir_band'),
+        ('BEVC', '88', 'inbound', '*', '*'): row('dir'),
+        ('BEVC', '88', '*', '*', '*'): row('line'),
+        ('BEVC', '*', '*', 'weekday', 'am_peak'): row('op_day_band'),
+        ('BEVC', '*', '*', '*', 'am_peak'): row('op_band'),
+        ('BEVC', '*', '*', '*', '*'): row('op'),
         ('*', '*', '*', '*', '*'): row('global'),
     }
-    def pick(models):
-        return app.pick_model(models, None, '88', 'inbound', 'weekday', 'am_peak')
+
+    def pick(models, operator='BEVC', line='88'):
+        return app.pick_model(models, operator, line, 'inbound', 'weekday', 'am_peak')
 
     for key, source, tag in (
-        (('*', '88', 'inbound', 'weekday', 'am_peak'), 'line+direction+day+hour_band', 'exact'),
-        (('*', '88', 'inbound', 'weekday', '*'), 'line+direction+day', 'dir_day'),
-        (('*', '88', 'inbound', '*', 'am_peak'), 'line+direction+hour_band', 'dir_band'),
-        (('*', '88', 'inbound', '*', '*'), 'line+direction', 'dir'),
-        (('*', '88', '*', '*', '*'), 'line', 'line'),
+        (('BEVC', '88', 'inbound', 'weekday', 'am_peak'),
+         'operator+line+direction+day+hour_band', 'exact'),
+        (('BEVC', '88', 'inbound', 'weekday', '*'), 'operator+line+direction+day', 'dir_day'),
+        (('BEVC', '88', 'inbound', '*', 'am_peak'),
+         'operator+line+direction+hour_band', 'dir_band'),
+        (('BEVC', '88', 'inbound', '*', '*'), 'operator+line+direction', 'dir'),
+        (('BEVC', '88', '*', '*', '*'), 'operator+line', 'line'),
+        (('BEVC', '*', '*', 'weekday', 'am_peak'), 'operator+day+hour_band', 'op_day_band'),
+        (('BEVC', '*', '*', '*', 'am_peak'), 'operator+hour_band', 'op_band'),
+        (('BEVC', '*', '*', '*', '*'), 'operator', 'op'),
         (('*', '*', '*', '*', '*'), 'global', 'global'),
     ):
         m = pick(full)
@@ -88,66 +95,54 @@ def test_model_fallback_chain():
         del full[key]          # strip the rung we just matched, walk to the next
     assert pick(full) is None  # nothing left -> no model, not an exception
 
-    # A day miss alone must not cost the hour_band grain: a Saturday bus on
-    # marts that only fitted weekdays still gets the line+direction+hour_band
-    # row rather than dropping all the way to the line.
-    dayless = {('*', '88', 'inbound', 'weekday', 'am_peak'): row('weekday_only'),
-               ('*', '88', 'inbound', '*', 'am_peak'): row('any_day'),
-               ('*', '88', '*', '*', '*'): row('line')}
-    m = app.pick_model(dayless, None, '88', 'inbound', 'sat', 'am_peak')
-    assert m['source'] == 'line+direction+hour_band' and m['tag'] == 'any_day'
-
-    # Old-shape marts: every row filed under day_type '*'. Every lookup, on any
-    # day, must still resolve -- just at the day-agnostic grain.
-    old_shape = {('*', '88', 'inbound', '*', 'am_peak'): row('old_band'),
-                 ('*', '88', 'inbound', '*', '*'): row('old_dir'),
-                 ('*', '*', '*', '*', '*'): row('old_global')}
-    for day in ('weekday', 'sat', 'sun'):
-        m = app.pick_model(old_shape, None, '88', 'inbound', day, 'am_peak')
-        assert m['source'] == 'line+direction+hour_band' and m['tag'] == 'old_band', day
-        m = app.pick_model(old_shape, None, '88', 'inbound', day, 'night')
-        assert m['source'] == 'line+direction' and m['tag'] == 'old_dir', day
-
-    # The marts' inferred direction may disagree with the feed's, and a bus may
-    # carry no direction at all. Both fall through to the direction-agnostic
-    # rungs rather than yielding nothing.
-    mismatched = {('*', '88', 'outbound', 'weekday', 'am_peak'): row('marts_dir'),
-                  ('*', '88', '*', '*', '*'): row('line')}
-    assert app.pick_model(mismatched, None, '88', 'inbound', 'weekday', 'am_peak')['tag'] == 'line'
-    assert app.pick_model(mismatched, None, '88', None, 'weekday', 'am_peak')['tag'] == 'line'
-
-    # Unknown line still lands on the global row, and the picker never mutates
-    # the marts it was handed.
-    glob = {('*', '*', '*', '*', '*'): row('global')}
-    assert app.pick_model(glob, None, '999', 'outbound', 'sun', 'night')['source'] == 'global'
-    assert 'source' not in glob[('*', '*', '*', '*', '*')]
-
-    # Operator-specific rungs: a bus with a real operator prefers its own
-    # fitted model over the pooled ('*') one, at every width, and a bus with
-    # no operator (every ping before 2026-09-12) skips those rungs entirely
-    # rather than matching an unrelated operator's row.
-    by_op = {
-        ('BEVC', '88', 'inbound', 'weekday', 'am_peak'): row('bevc_exact'),
-        ('BEVC', '88', '*', '*', '*'): row('bevc_line'),
-        ('*', '88', 'inbound', 'weekday', 'am_peak'): row('pooled_exact'),
+    # A Line with no model of its own (the ANEA case) lands on its Operator's
+    # wide rows, finest first, never on another Operator's rows.
+    wide = {
+        ('ANEA', '*', '*', 'weekday', 'am_peak'): row('anea_day_band'),
+        ('ANEA', '*', '*', '*', 'am_peak'): row('anea_band'),
+        ('ANEA', '*', '*', '*', '*'): row('anea'),
+        ('BEVC', '*', '*', '*', '*'): row('bevc'),
         ('*', '*', '*', '*', '*'): row('global'),
     }
-    assert app.pick_model(
-        by_op, 'BEVC', '88', 'inbound', 'weekday', 'am_peak')['tag'] == 'bevc_exact'
-    # This operator's exact grain is missing, but ITS OWN line-wide rung
-    # exists and must win over the pooled operator's exact-grain row.
-    del by_op[('BEVC', '88', 'inbound', 'weekday', 'am_peak')]
-    assert app.pick_model(
-        by_op, 'BEVC', '88', 'inbound', 'weekday', 'am_peak')['tag'] == 'bevc_line'
-    # An operator with no fitted rows at all falls through to the pooled chain.
-    assert app.pick_model(
-        by_op, 'ANEA', '88', 'inbound', 'weekday', 'am_peak')['tag'] == 'pooled_exact'
-    # No operator on the bus at all (historical data): go straight to pooled,
-    # never try an operator rung (there is nothing to try it against).
-    assert app.pick_model(
-        by_op, None, '88', 'inbound', 'weekday', 'am_peak')['tag'] == 'pooled_exact'
-    assert app.pick_model(
-        by_op, '', '88', 'inbound', 'weekday', 'am_peak')['tag'] == 'pooled_exact'
+    m = pick(wide, 'ANEA', '88')
+    assert m['source'] == 'operator+day+hour_band' and m['tag'] == 'anea_day_band'
+    del wide[('ANEA', '*', '*', 'weekday', 'am_peak')]
+    assert pick(wide, 'ANEA', '88')['source'] == 'operator+hour_band'
+    del wide[('ANEA', '*', '*', '*', 'am_peak')]
+    assert pick(wide, 'ANEA', '88')['source'] == 'operator'
+    # An Operator with no rows at all goes to global, not to another Operator.
+    assert pick(wide, 'NOPE', '88')['source'] == 'global'
+
+    # A missing Operator matches no operator rung: straight to global.
+    for missing in (None, ''):
+        assert pick(wide, missing, '88')['tag'] == 'global'
+
+    # Stale pooled ('*', line, ...) rows are never consulted.
+    stale = {
+        ('*', '88', 'inbound', 'weekday', 'am_peak'): row('stale_exact'),
+        ('*', '88', '*', '*', '*'): row('stale_line'),
+        ('*', '*', '*', '*', '*'): row('global'),
+    }
+    for operator in ('BEVC', None, ''):
+        assert pick(stale, operator)['tag'] == 'global', operator
+
+    # A day miss alone must not cost the hour_band grain.
+    dayless = {('BEVC', '88', 'inbound', 'weekday', 'am_peak'): row('weekday_only'),
+               ('BEVC', '88', 'inbound', '*', 'am_peak'): row('any_day'),
+               ('BEVC', '88', '*', '*', '*'): row('line')}
+    m = app.pick_model(dayless, 'BEVC', '88', 'inbound', 'sat', 'am_peak')
+    assert m['source'] == 'operator+line+direction+hour_band' and m['tag'] == 'any_day'
+
+    # Direction mismatch or absence falls through to the direction-agnostic rung.
+    mismatched = {('BEVC', '88', 'outbound', 'weekday', 'am_peak'): row('marts_dir'),
+                  ('BEVC', '88', '*', '*', '*'): row('line')}
+    assert pick(mismatched)['tag'] == 'line'
+    assert app.pick_model(mismatched, 'BEVC', '88', None, 'weekday', 'am_peak')['tag'] == 'line'
+
+    # The picker never mutates the marts it was handed.
+    glob = {('*', '*', '*', '*', '*'): row('global')}
+    assert app.pick_model(glob, 'BEVC', '999', 'outbound', 'sun', 'night')['source'] == 'global'
+    assert 'source' not in glob[('*', '*', '*', '*', '*')]
 
 
 def test_marts_age_and_staleness():
@@ -903,8 +898,9 @@ def test_load_marts_tolerates_both_shapes():
                         'slope_s_per_km DOUBLE, intercept_s DOUBLE, r2 DOUBLE, n_obs BIGINT)')
             con.execute("INSERT INTO eta_models VALUES "
                         "('BEVC','88','outbound','weekday','am_peak',140,60,0.8,250),"
-                        "('*','88','outbound','weekday','am_peak',150,90,0.7,400),"
-                        "('*','88','outbound','sat','*',160,80,0.6,300),"
+                        "('ANEA','*','*','weekday','am_peak',150,90,0.7,400),"
+                        "('ANEA','*','*','sat','*',165,85,0.6,350),"
+                        "('ANEA','*','*','*','*',160,80,0.6,300),"
                         "('*','*','*','*','*',170,70,0.5,9000)")
         else:
             # Oldest shape: neither day_type nor operator.
@@ -922,16 +918,18 @@ def test_load_marts_tolerates_both_shapes():
         new_path = tmp + '/new.duckdb'
         build(new_path, with_day=True)
         marts = app._load_marts(new_path)
-        assert marts['ok'] and marts['n_models'] == 4
+        assert marts['ok'] and marts['n_models'] == 5
         assert marts['day_types'] == ['*', 'sat', 'weekday'], marts['day_types']
-        # This operator's own fit wins over the pooled one.
+        # This operator's own fit wins over the Operator-wide rows.
         m = app.pick_model(marts['eta'], 'BEVC', '88', 'outbound', 'weekday', 'am_peak')
         assert m['source'] == 'operator+line+direction+day+hour_band' and m['n_obs'] == 250
-        # A different/unknown operator falls through to the pooled chain.
+        # A Line with no own model falls back within its Operator, never across.
         m = app.pick_model(marts['eta'], 'ANEA', '88', 'outbound', 'weekday', 'am_peak')
-        assert m['source'] == 'line+direction+day+hour_band' and m['n_obs'] == 400
+        assert m['source'] == 'operator+day+hour_band' and m['n_obs'] == 400
+        m = app.pick_model(marts['eta'], 'ANEA', '88', 'outbound', 'sun', 'am_peak')
+        assert m['source'] == 'operator' and m['n_obs'] == 300
         m = app.pick_model(marts['eta'], None, '88', 'outbound', 'sat', 'am_peak')
-        assert m['source'] == 'line+direction+day' and m['n_obs'] == 300
+        assert m['source'] == 'global' and m['n_obs'] == 9000
 
         # --- oldest shape (neither day_type nor operator) -----------------
         old_path = tmp + '/old.duckdb'
@@ -941,11 +939,11 @@ def test_load_marts_tolerates_both_shapes():
         assert marts['ok'] and marts['n_models'] == 2
         assert marts['day_types'] == ['*'], marts['day_types']
         # Every key is filed under '*' for both columns, so the day and
-        # operator rungs miss and the chain resolves one grain coarser --
+        # operator rungs miss and the chain resolves to the global row --
         # on every day of the week, for any operator.
         for day in ('weekday', 'sat', 'sun'):
             m = app.pick_model(marts['eta'], 'BEVC', '88', 'outbound', day, 'am_peak')
-            assert m is not None and m['source'] == 'line+direction+hour_band', (day, m)
+            assert m is not None and m['source'] == 'global', (day, m)
         # A marts file with no stop tables at all (they left with ADR-0008) loads.
         assert marts['ok']
     finally:
@@ -961,14 +959,20 @@ def test_route_endpoint_validates_input():
     # keep injection-shaped input out, the same discipline as bus_id elsewhere.
     # A real word like 'sideways' is syntactically fine and must NOT 400; only
     # something outside [A-Za-z_]{1,16} should.
-    r = client.get('/route', query_string={'line': '88', 'direction': 'sideways'})
+    r = client.get('/route', query_string={
+        'line': '88', 'operator': 'BEVC', 'direction': 'sideways'})
     assert r.status_code == 200
-    r = client.get('/route', query_string={'line': '88', 'direction': 'north-west-ish!'})
+    r = client.get('/route', query_string={
+        'line': '88', 'operator': 'BEVC', 'direction': 'north-west-ish!'})
     assert r.status_code == 400
     # day_type IS a closed enum (app.DAY_TYPES), unlike direction, because
     # the marts only ever emit these four literal values.
-    r = client.get('/route', query_string={'line': '88', 'day_type': 'friday'})
+    r = client.get('/route', query_string={'line': '88', 'operator': 'BEVC', 'day_type': 'friday'})
     assert r.status_code == 400
+    # operator is required: a Line number is only meaningful within one Operator.
+    for q in ({'line': '88'}, {'line': '88', 'operator': ''}):
+        r = client.get('/route', query_string=q)
+        assert r.status_code == 400 and r.get_json() == {'error': 'operator is required'}, q
     # operator is a character/length whitelist too, same discipline.
     r = client.get('/route', query_string={'line': '88', 'operator': 'BEVC'})
     assert r.status_code == 200
@@ -978,7 +982,7 @@ def test_route_endpoint_validates_input():
 
 def test_route_endpoint_no_data_degrades_quietly():
     client = app.app.test_client()
-    r = client.get('/route', query_string={'line': 'NOSUCHLINE'})
+    r = client.get('/route', query_string={'line': 'NOSUCHLINE', 'operator': 'BEVC'})
     assert r.status_code == 200
     body = r.get_json()
     assert body['features'] == []
@@ -999,7 +1003,7 @@ def test_route_truncation_and_merged_route_detection():
     gtfs.line_route = lambda op, line, direction=None: (
         {'stops': routes[line], 'operator': 'OP', 'direction': 'outbound', 'source': 'exact'}
         if line in routes else None)
-    stops, _op, _d, _day, _s = app.route_stops_for_line(None, 'LONG', 'outbound')
+    stops, _op, _d, _day, _s = app.route_stops_for_line('OP', 'LONG', 'outbound')
     assert len(stops) == n   # resolver itself does not truncate
 
     usable = stops[:app.MAX_ROUTE_STOPS]
@@ -1014,8 +1018,8 @@ def test_route_truncation_and_merged_route_detection():
                 'lat': 54.5, 'lon': -3.5, 'seq': 5, 'secs_from_origin': 300.0})
     routes['MERGED'] = bad
     try:
-        stops2, _op, _d, _day, _s = app.route_stops_for_line(None, 'MERGED', 'outbound')
-        assert app.route_stops_for_line(None, 'NOPE', None)[4] == 'no_data'
+        stops2, _op, _d, _day, _s = app.route_stops_for_line('OP', 'MERGED', 'outbound')
+        assert app.route_stops_for_line('OP', 'NOPE', None)[4] == 'no_data'
     finally:
         gtfs.line_route = real_route
     flagged = any(
@@ -1161,6 +1165,42 @@ def test_search_matches_line_number_directly():
         assert body['matches'] == []
         assert body['lines'] == ['X93']
         assert body['bus_ids'] == ['B1', 'B2']
+    finally:
+        app.live_buses = real_live_buses
+
+
+def test_search_names_each_line_by_operator():
+    """Line "2" run by two Operators is two Lines: line_refs names each by
+    Operator + number, while the legacy `lines` stays numbers only. Rows with
+    no Operator are skipped."""
+    real_live_buses = app.live_buses
+    try:
+        app.live_buses = lambda bus_id=None: [
+            {'bus_id': 'B1', 'line': '2', 'operator': 'TFLO'},
+            {'bus_id': 'B2', 'line': '2', 'operator': 'ANEA'},
+            {'bus_id': 'B3', 'line': '2', 'operator': 'ANEA'},
+            {'bus_id': 'B4', 'line': '2', 'operator': None},
+            {'bus_id': 'B5', 'line': '25', 'operator': 'BEVC'},
+            {'bus_id': 'B6', 'line': '9', 'operator': 'BEVC'},
+        ]
+        client = app.app.test_client()
+        body = client.get('/search', query_string={'q': '2'}).get_json()
+        assert body['matches'] == []          # one character: the empty shortcut
+        assert body['line_refs'] == []
+        body = client.get('/search', query_string={'q': '25'}).get_json()
+        assert body['line_refs'] == [{'operator': 'BEVC', 'line': '25'}]
+        # Searches need two characters, so the shared number is "22".
+        app.live_buses = lambda bus_id=None: [
+            {'bus_id': 'B1', 'line': '22', 'operator': 'TFLO'},
+            {'bus_id': 'B2', 'line': '22', 'operator': 'ANEA'},
+            {'bus_id': 'B3', 'line': '22', 'operator': 'ANEA'},
+            {'bus_id': 'B4', 'line': '22', 'operator': None},
+            {'bus_id': 'B5', 'line': '9', 'operator': 'BEVC'},
+        ]
+        body = client.get('/search', query_string={'q': '22'}).get_json()
+        assert body['lines'] == ['22']
+        assert body['line_refs'] == [{'operator': 'ANEA', 'line': '22'},
+                                     {'operator': 'TFLO', 'line': '22'}]
     finally:
         app.live_buses = real_live_buses
 

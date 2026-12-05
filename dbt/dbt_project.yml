@@ -33,6 +33,9 @@ vars:
   # line_punctuality, line_punctuality_summary and system_punctuality_summary
   # alike. One journey's delay is an anecdote; three is a weak signal.
   min_punctuality_journeys: 3
+  # An ETA model with r2 below this counts as a weak fit in eta_model_summary.
+  # A chosen cutoff, not a standard.
+  weak_fit_r2_cutoff: 0.5
 
 model-paths: ["models"]
 macro-paths: ["macros"]

@@ -84,6 +84,7 @@ nav:
       - "0012 - streaming side channel on redpanda": adr/0012-streaming-side-channel-on-redpanda.md
       - "0013 - ontology on apache ossie with a sidecar": adr/0013-ontology-moves-to-apache-ossie-with-a-local-sidecar.md
       - "0014 - write each position report once": adr/0014-write-each-position-report-once.md
+      - "0015 - ETA fallback stays within the operator": adr/0015-eta-fallback-stays-within-the-operator.md
       - "Spikes": adr/spikes.md
   - Python API:
       - Overview: api/index.md

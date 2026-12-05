@@ -785,9 +785,12 @@ Platform", four rows:
   every Line (Operator code beside Line number, e.g. "FBRI 2") with 50+
   journeys ranked by delay. Backed by
   `dbt/publish_punctuality_summary.py`, which ships the
-  `line_punctuality_summary` and `system_punctuality_summary` marts row
-  for row and collapses `eta_models` (all otherwise stuck in duckdb, same
-  problem as the DQ results) into QuestDB after every build. Each Line's
+  `line_punctuality_summary`, `system_punctuality_summary` and
+  `eta_model_summary` marts row for row (all otherwise stuck in duckdb,
+  same problem as the DQ results) into QuestDB after every build. The
+  model-fit figures are over the per-Operator-Line models only, the rollup rows
+  (operator or line `'*'`) left out, and a weak fit is r2 below the dbt var
+  `weak_fit_r2_cutoff` (0.5). Each Line's
   on-time count, median and p90 are taken by dbt over that Line's own
   journeys in the per-journey history, and the system on-time % and
   median over every journey at once, so the on-time % is a real share of

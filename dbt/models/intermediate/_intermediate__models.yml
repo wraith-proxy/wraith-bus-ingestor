@@ -45,7 +45,9 @@ models:
       - name: first_moving_seq
         description: >
           ping_seq of the first ping at which the bus was actually moving
-          (>= 50 m in a bucket). NULL if the journey never moved at all.
+          (>= 50 m in a bucket, unless it is a shuffle under 500 m right after
+          a stand, i.e. the bus was still within 200 m for the 9 minutes up
+          to the previous bucket). NULL if the journey never moved at all.
       - name: last_moving_seq
         description: >
           ping_seq of the last moving ping. int_journeys_shaped_and_directed
@@ -132,8 +134,8 @@ models:
       This is the whole modelling idea in one table. remaining_km is the
       independent variable, remaining_secs the dependent one.
       int_eta_daily_stats boils it down to six numbers per cell per date, and
-      eta_models pools those at eleven widths (ADR-0010) -- the same fit as
-      eleven GROUP BYs over this table would give.
+      eta_models pools those at nine widths (ADR-0010, ADR-0015) -- the same fit as
+      nine GROUP BYs over this table would give.
     columns:
       - name: journey_key
         description: The journey this training row came from. With ping_seq, the primary key.
