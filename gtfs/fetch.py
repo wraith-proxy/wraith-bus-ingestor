@@ -586,6 +586,9 @@ def refresh(staging):
         stage('learning gtfs_line_alias from the live feed (never fatal)')
         alias_stage(con)
         stage('building gtfs_lines and gtfs_line_resolved from the alias table')
+        # Imported here, like build_alias in alias_stage, so a broken build_alias.py
+        # still lets the alias stage fall back. The resolver itself is required, so
+        # a broken file fails the refresh here, before anything is published.
         from build_alias import build_line_resolved
         lines, resolved = build_line_resolved(con)
         log(f'resolver: {lines:,} Lines, {resolved:,} live spellings')

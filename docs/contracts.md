@@ -147,7 +147,7 @@ replace the two marts that used to infer routes from pings.
 | `gtfs_route_stops` | The ordered stops of each pattern, with scheduled seconds from the first |
 | `gtfs_line_alias` | Reviewed live-label to timetable-label aliases (learned rows only if hand-accepted) |
 | `gtfs_lines` | One row per Line (Operator + Line number), taken from the patterns |
-| `gtfs_line_resolved` | Each live spelling of a Line mapped to its timetable Line: every Line to itself, plus the Line aliases (#145) |
+| `gtfs_line_resolved` | Each live spelling of a Line mapped to its timetable Line: every Line to itself, plus the Line aliases |
 | `gtfs_line_localities` | Which Lines (Operator + Line number) call in which localities; the join behind `/search` |
 
 The structural limit is in the contract's `limitations`: **BODS GTFS has no TfL**,

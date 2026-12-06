@@ -255,7 +255,9 @@ def build_line_resolved(con):
     from the patterns so a Line with no named locality is kept.
     gtfs_line_resolved maps each live spelling of a Line to the timetable Line
     it names: every Line to itself, plus every Line alias. A direct match always
-    wins, because the fallback carry does not re-check it. The alias table is
+    wins. build_alias never writes an alias for a live spelling the timetable
+    already has, but alias_fallback's carry does not re-check direct matches, so
+    such an alias is dropped here. The alias table is
     read as it stands and the prefix rules are never regenerated here, so on a
     fallback refresh the resolver degrades exactly as the alias table does.
 
@@ -268,7 +270,7 @@ def build_line_resolved(con):
     """
     con.execute("""create or replace table gtfs_lines as
         select distinct operator, line from gtfs_route_patterns order by operator, line""")
-    # Sorted on the timetable pair: the backend reads it in reverse (#146).
+    # Sorted on the timetable pair: the backend's reverse lookup reads it by timetable Line.
     con.execute("""create or replace table gtfs_line_resolved as
         select * from (
           select operator as live_operator, line as live_line, operator, line from gtfs_lines
