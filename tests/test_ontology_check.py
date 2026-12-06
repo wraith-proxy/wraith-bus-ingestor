@@ -819,7 +819,7 @@ def test_real_ontology_holds_the_gtfs_batch():
         name: {r["name"]: r["roles"][0]["concept"] for r in concepts[name]["relationships"]}
         for name in ("Journey", "Line", "Stop", "LineStop")
     }
-    assert targets["Line"]["lineId"] == "ServiceNumber"
+    assert targets["Line"]["lineId"] == "LineNumber"
     assert targets["Stop"] == {
         "atcoCode": "AtcoCode", "stopName": "String", "localityName": "String",
         "latitude": "Float", "longitude": "Float",
@@ -855,14 +855,14 @@ def test_real_ontology_holds_the_marts_batch():
         "longitude": ["Float"], "stopCount": ["Integer"],
     }
     assert targets["TravelTimeModel"] == {
-        "operatorRef": ["OperatorRef"], "lineId": ["ServiceNumber"],
+        "operatorRef": ["OperatorRef"], "lineId": ["LineNumber"],
         "travelTimeModelForLine": ["Line"], "direction": ["DirectionOrAll"],
         "dayType": ["DayTypeOrAll"], "hourBand": ["HourBandOrAll"], "slopeSecondsPerKm": ["Float"],
         "interceptSeconds": ["Float"], "rSquared": ["Float"], "observations": ["Integer"],
         "meanSpeedKmh": ["Float"],
     }
     assert targets["PunctualityProfile"] == {
-        "operatorRef": ["OperatorRef"], "lineId": ["ServiceNumber"],
+        "operatorRef": ["OperatorRef"], "lineId": ["LineNumber"],
         "punctualityProfileForLine": ["Line"], "direction": ["Direction"], "dayType": ["DayType"],
         "hourBand": ["HourBand"],
         "medianDelaySeconds": ["DelaySecondsStat"], "p90DelaySeconds": ["DelaySecondsStat"],
@@ -897,7 +897,7 @@ def test_real_line_is_identified_by_operator_and_line_number():
     line = real_concepts()["Line"]
     assert line["identify_by"] == ["operatorRef", "lineId"]
     roles = {r["name"]: r["roles"][0]["concept"] for r in line["relationships"]}
-    assert roles["operatorRef"] == "OperatorRef" and roles["lineId"] == "ServiceNumber"
+    assert roles["operatorRef"] == "OperatorRef" and roles["lineId"] == "LineNumber"
     datasets = {d["name"]: d for d in real("metrics.ossie.yaml")["datasets"]}
     # one row per Line, so the key is unique in its table
     assert datasets["Line"]["source"] == "gtfs.gtfs_lines"
@@ -950,9 +950,9 @@ def test_real_line_spelling_says_why_it_exists():
         assert "ADR-0016" in text and "NCTR" in text, text
 
 
-def test_real_line_and_service_number_read_as_the_glossary_does():
+def test_real_line_and_line_number_read_as_the_glossary_does():
     concepts = real_concepts()
-    for name in ("Line", "ServiceNumber"):
+    for name in ("Line", "LineNumber"):
         text = " ".join(concepts[name]["description"].split())
         assert "Operator plus Line number" in text, text
 
@@ -964,7 +964,7 @@ def test_real_crossing_links_derive_their_line_through_line_spelling():
     assert spelling["identify_by"] == ["liveOperator", "liveLine"]
     roles = {r["name"]: r["roles"][0]["concept"] for r in spelling["relationships"]}
     assert roles == {
-        "liveOperator": "OperatorRef", "liveLine": "ServiceNumber", "spellingOfLine": "Line",
+        "liveOperator": "OperatorRef", "liveLine": "LineNumber", "spellingOfLine": "Line",
     }
     hop = (
         "LineSpelling.spellingOfLine.operatorRef == Line.operatorRef AND "
