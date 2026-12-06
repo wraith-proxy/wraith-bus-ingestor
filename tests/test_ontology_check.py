@@ -950,7 +950,7 @@ def test_real_line_spelling_says_why_it_exists():
         assert "ADR-0016" in text and "NCTR" in text, text
 
 
-def test_real_line_and_service_number_read_as_the_glossary_does():
+def test_real_line_and_line_number_read_as_the_glossary_does():
     concepts = real_concepts()
     for name in ("Line", "LineNumber"):
         text = " ".join(concepts[name]["description"].split())

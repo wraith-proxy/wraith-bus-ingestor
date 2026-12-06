@@ -205,7 +205,7 @@ ontology:
     multiplicity: ManyToOne
     verbalizes: ['{Vehicle} position was measured at {EpochMillis}']
   - name: lineId
-    description: The service number the vehicle is working.
+    description: The Line number the vehicle is working.
     roles:
     - concept: LineNumber
     multiplicity: ManyToOne
