@@ -576,10 +576,11 @@ def refresh(staging):
                     f"SET temp_directory='{WORK / 'spill'}'")
         build_staging(con)
         stage('running gtfs/patterns.sql')
-        patterns, kept, kept_share, primary_share = con.execute(
+        patterns, kept, kept_share, primary_share, star_routes = con.execute(
             (HERE / 'patterns.sql').read_text()).fetchone()
         log(f'pattern stats: {patterns:,} distinct patterns, {kept:,} kept; kept patterns cover '
             f'{kept_share:.1%} of trips, primaries alone {primary_share:.1%}')
+        log(f"routes named '*' dropped: {star_routes:,}")
         for t in ['gtfs_route_patterns', 'gtfs_route_stops', 'gtfs_line_localities']:
             log(f'{t}: {count(con, t):,} rows')
         stage('learning gtfs_line_alias from the live feed (never fatal)')

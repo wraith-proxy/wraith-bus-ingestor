@@ -48,16 +48,61 @@ def _timetable(patterns):
     return con
 
 
+def _raw_feed(routes):
+    """The raw feed tables patterns.sql reads: one live two-stop trip per (route_id, noc, name)."""
+    con = duckdb.connect()
+    con.execute("create table gtfs_calendar(service_id varchar, end_date varchar)")
+    con.execute("insert into gtfs_calendar values ('s', '20991231')")
+    con.execute(
+        "create table gtfs_calendar_dates(service_id varchar, date varchar, "
+        "exception_type varchar)"
+    )
+    con.execute("create table gtfs_agency(agency_id varchar, agency_noc varchar)")
+    con.execute(
+        "create table gtfs_routes(route_id varchar, agency_id varchar, route_short_name varchar)"
+    )
+    con.execute(
+        "create table gtfs_trips(trip_id varchar, service_id varchar, route_id varchar, "
+        "direction_id varchar)"
+    )
+    con.execute(
+        "create table gtfs_stop_times(trip_id varchar, stop_id varchar, stop_sequence integer, "
+        "arrival_time varchar, departure_time varchar)"
+    )
+    con.execute(
+        "create table gtfs_stops(stop_id varchar, stop_name varchar, stop_lat varchar, "
+        "stop_lon varchar)"
+    )
+    con.execute(
+        'create table naptan_stops("ATCOCode" varchar, "CommonName" varchar, "Latitude" varchar, '
+        '"Longitude" varchar, "LocalityName" varchar, "Town" varchar, '
+        '"ParentLocalityName" varchar, "Status" varchar)'
+    )
+    for route, noc, name in routes:
+        con.execute("insert into gtfs_agency values (?, ?)", [noc, noc])
+        con.execute("insert into gtfs_routes values (?, ?, ?)", [route, noc, name])
+        con.execute("insert into gtfs_trips values (?, 's', ?, '0')", [route, route])
+        con.executemany(
+            "insert into gtfs_stop_times values (?, ?, ?, ?, ?)",
+            [
+                [route, f"{route}a", 1, "08:00:00", "08:00:00"],
+                [route, f"{route}b", 2, "08:10:00", "08:10:00"],
+            ],
+        )
+    con.execute((GTFS_DIR / "patterns.sql").read_text()).fetchall()
+    return con
+
+
 @pytest.fixture
 def refreshed(tmp_path, monkeypatch):
     """Run the alias stage then the resolver, as the refresh does, with QuestDB stubbed."""
 
-    def run(patterns=PATTERNS):
+    def run(patterns=PATTERNS, con=None):
         review = tmp_path / "alias_review.csv"
         review.write_text(REVIEW)
         monkeypatch.setattr(build_alias, "REVIEW_CSV", review)
         monkeypatch.setattr(build_alias, "_fetch", lambda _url: [list(r) for r in LIVE])
-        con = _timetable(patterns)
+        con = con or _timetable(patterns)
         build_alias.build_alias(con, "http://questdb.invalid", None)
         build_alias.build_line_resolved(con)
         return con
@@ -110,6 +155,17 @@ def test_a_direct_match_beats_an_alias():
     )
     build_alias.build_line_resolved(con)
     assert _resolve(con, "PERY", "B1") == ("PERY", "B1")
+
+
+def test_a_route_named_star_never_reaches_the_resolver(refreshed):
+    """'*' is the marts' fallback marker, so a timetable route named '*' is no Line.
+
+    NCTR's prefix rule would otherwise also spell it NT*.
+    """
+    con = refreshed(con=_raw_feed([("r1", "NCTR", "1"), ("r2", "NCTR", " * ")]))
+    rows = con.execute("select * from gtfs_line_resolved").fetchall()
+    assert ("NCTR", "NT1", "NCTR", "1") in rows
+    assert [row for row in rows if any("*" in value for value in row)] == []
 
 
 @pytest.fixture
