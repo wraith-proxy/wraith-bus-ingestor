@@ -100,7 +100,8 @@ def _query(sql, params=()):
         return []
     try:
         return con.execute(sql, list(params)).fetchall()
-    except Exception:
+    except Exception as e:
+        print(f'[gtfs] _query failed: {e}', flush=True)
         return []
     finally:
         con.close()
@@ -167,15 +168,22 @@ def stop(atco):
     return _stops.get(atco)
 
 
+# Both loaders resolve live spellings the same way, through the timetable's resolver.
+_RESOLVE_KEYS = (
+    'CREATE TEMP TABLE kr AS SELECT k.*, r.operator AS rop, r.line AS rln '
+    'FROM k LEFT JOIN gtfs_line_resolved r '
+    'ON r.live_operator = k.op AND r.live_line = k.ln')
+
+
 def _load_candidates(keys):
     """Fill _cands for many (operator, line, origin_ref, dest_ref) keys in one connection.
 
     Uses three queries in one connection, not three per key: a cold poll has over a thousand
     keys, and one query each would take longer than the request budget.
 
-    The live (operator, line) is taken as the timetable spells it if the
-    timetable has it, else through the reviewed alias table (which never shadows
-    a real match; checking exact first keeps it so).
+    Each live (operator, line) is mapped to its timetable Line by
+    gtfs_line_resolved. The resolver decides: a pair the timetable has resolves
+    to itself, and only otherwise to a reviewed alias.
     """
     if not available():
         return
@@ -194,13 +202,7 @@ def _load_candidates(keys):
             'split_part(t, chr(31), 3), split_part(t, chr(31), 4) '
             'FROM (SELECT unnest(string_split(?, chr(30))) AS t)',
             [_pack(chr(31).join(_clean(f) for f in k) for k in keys)])
-        con.execute(
-            'CREATE TEMP TABLE kr AS SELECT k.*, '
-            'CASE WHEN e.operator IS NOT NULL THEN k.op ELSE a.gtfs_operator END AS rop, '
-            'CASE WHEN e.operator IS NOT NULL THEN k.ln ELSE a.gtfs_line END AS rln '
-            'FROM k LEFT JOIN (SELECT DISTINCT operator, line FROM gtfs_route_patterns) e '
-            'ON e.operator = k.op AND e.line = k.ln '
-            'LEFT JOIN gtfs_line_alias a ON a.live_operator = k.op AND a.live_line = k.ln')
+        con.execute(_RESOLVE_KEYS)
         pats = con.execute(
             'SELECT kr.op, kr.ln, kr.o, kr.d, p.operator, p.line, p.direction, '
             'p.pattern_id, p.trip_share, p.is_circular '
@@ -219,7 +221,8 @@ def _load_candidates(keys):
                 'ORDER BY s.seq').fetchall():
             stops.setdefault(r[:4], []).append(
                 _stop_dict(r[4], r[5], r[6], r[7], r[8], seq=r[9], secs=r[10]))
-    except Exception:
+    except Exception as e:
+        print(f'[gtfs] _load_candidates failed: {e}', flush=True)
         return                          # leave the keys uncached: retried next poll
     finally:
         con.close()
@@ -499,7 +502,7 @@ def _load_lines(keys):
     """Fill _lines for many (operator, line, direction) keys in one connection.
 
     Operator is present on every key. A cold poll has over a thousand distinct keys and a
-    connection each took ~80 s. Same resolution as _load_candidates; the pattern
+    connection each took ~80 s. Resolved by gtfs_line_resolved, like _load_candidates; the pattern
     chosen is the primary one in the requested direction if there is one, else
     outbound, else the one with most trips.
     """
@@ -516,13 +519,7 @@ def _load_lines(keys):
             'INSERT INTO k SELECT split_part(t, chr(31), 1), split_part(t, chr(31), 2), '
             'split_part(t, chr(31), 3) FROM (SELECT unnest(string_split(?, chr(30))) AS t)',
             [_pack(chr(31).join(_clean(f or '') for f in k) for k in keys)])
-        con.execute(
-            'CREATE TEMP TABLE kr AS SELECT k.*, '
-            'CASE WHEN e.operator IS NOT NULL THEN k.op ELSE a.gtfs_operator END AS rop, '
-            'CASE WHEN e.operator IS NOT NULL THEN k.ln ELSE a.gtfs_line END AS rln '
-            'FROM k LEFT JOIN (SELECT DISTINCT operator, line FROM gtfs_route_patterns) e '
-            'ON e.operator = k.op AND e.line = k.ln '
-            'LEFT JOIN gtfs_line_alias a ON a.live_operator = k.op AND a.live_line = k.ln')
+        con.execute(_RESOLVE_KEYS)
         con.execute(
             'CREATE TEMP TABLE pick AS SELECT * FROM (SELECT kr.op, kr.ln, kr.d, '
             'p.operator AS pop, p.line AS pline, p.direction AS pdir, p.pattern_id AS pid, '
@@ -540,7 +537,8 @@ def _load_lines(keys):
                 'AND s.pattern_id = pick.pid ORDER BY s.seq').fetchall():
             stops.setdefault(r[:5], []).append(
                 _stop_dict(r[5], r[6], r[7], r[8], r[9], seq=r[10], secs=r[11]))
-    except Exception:
+    except Exception as e:
+        print(f'[gtfs] _load_lines failed: {e}', flush=True)
         return                          # leave the keys uncached: retried next poll
     finally:
         con.close()
@@ -605,10 +603,9 @@ def line_route(operator, line, direction=None):
 def line_localities(norms):
     """{locality_norm: {(operator, line), ...}} for the search box. Empty for TfL.
 
-    Each Line is named as the live feed spells it: the timetable's own
-    (operator, line), plus every alias that resolves to it. This is the route
-    lookup's rule run backwards, so an alias never shadows a Line the timetable
-    has (see _load_candidates).
+    Each Line is named as the live feed spells it: every live (operator, line)
+    that gtfs_line_resolved maps to the timetable Line, which includes the
+    timetable's own spelling. This is the route lookup's rule run backwards.
 
     Args:
         norms: Iterable of normalised locality names; falsy entries are ignored.
@@ -624,10 +621,7 @@ def line_localities(norms):
     for norm, op, line in _query(
             'WITH l AS (SELECT operator, line, locality_norm FROM gtfs_line_localities '
             'WHERE locality_norm IN (SELECT unnest(?))) '
-            'SELECT locality_norm, operator, line FROM l UNION '
-            'SELECT l.locality_norm, a.live_operator, a.live_line FROM l '
-            'JOIN gtfs_line_alias a ON a.gtfs_operator = l.operator AND a.gtfs_line = l.line '
-            'WHERE (a.live_operator, a.live_line) NOT IN '
-            '(SELECT operator, line FROM gtfs_route_patterns)', [norms]):
+            'SELECT l.locality_norm, r.live_operator, r.live_line FROM l '
+            'JOIN gtfs_line_resolved r ON r.operator = l.operator AND r.line = l.line', [norms]):
         out.setdefault(norm, set()).add((op, line))
     return out

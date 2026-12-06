@@ -1525,10 +1525,9 @@ def line_localities(norms)
 
 {locality_norm: {(operator, line), ...}} for the search box. Empty for TfL.
 
-Each Line is named as the live feed spells it: the timetable's own
-(operator, line), plus every alias that resolves to it. This is the route
-lookup's rule run backwards, so an alias never shadows a Line the timetable
-has (see _load_candidates).
+Each Line is named as the live feed spells it: every live (operator, line)
+that gtfs_line_resolved maps to the timetable Line, which includes the
+timetable's own spelling. This is the route lookup's rule run backwards.
 
 **Arguments**:
 

@@ -1,11 +1,19 @@
 """Tests for the GTFS reader against a tiny hand-built database."""
 
+import importlib.util
 import os
 import tempfile
+from pathlib import Path
 
 import duckdb
 
 import gtfs
+
+# The real resolver builder, so these tests prove the backend agrees with the one rule.
+_SPEC = importlib.util.spec_from_file_location(
+    'build_alias', Path(__file__).resolve().parent.parent / 'gtfs' / 'build_alias.py')
+build_alias = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(build_alias)
 
 
 def _build(path):
@@ -25,7 +33,8 @@ def _build(path):
                 "('OP1','88','outbound',1,true,20,3,'A','C',false,0.8),"
                 "('OP1','88','outbound',2,false,5,3,'A','C',false,0.2),"
                 "('OP1','88','inbound',1,true,25,3,'C','A',false,1.0),"
-                "('OP2','88','outbound',1,true,90,2,'X','Y',false,1.0)")
+                "('OP2','88','outbound',1,true,90,2,'X','Y',false,1.0),"
+                "('OP1','9','outbound',1,true,10,2,'P','Q',false,1.0)")  # a Line needs a pattern
     con.execute('CREATE TABLE gtfs_route_stops(operator VARCHAR, line VARCHAR, '
                 'direction VARCHAR, atco_code VARCHAR, stop_name VARCHAR, '
                 'locality VARCHAR, lat DOUBLE, lon DOUBLE, '
@@ -50,6 +59,7 @@ def _build(path):
                 'locality_norm VARCHAR, locality VARCHAR, n_stops INTEGER)')
     con.execute("INSERT INTO gtfs_line_localities VALUES "
                 "('OP1','88','ASHTON','Ashton',2),('OP1','9','ASHTON','Ashton',1)")
+    build_alias.build_line_resolved(con)
 
     # Raw GTFS tables for trip pinning (gtfs.pin_trip, ROADMAP.md 1.13.0).
     # Real column set is wider than this (see gtfs/fetch.py); only the
@@ -181,10 +191,47 @@ def test_line_localities_keeps_each_line_s_operator():
         _build(path)
         con = duckdb.connect(path)
         con.execute("INSERT INTO gtfs_line_alias VALUES ('OP2','88','OP1','88',1,1.0,'learned')")
+        build_alias.build_line_resolved(con)
         con.close()
         _point_at(path)
         assert gtfs.line_localities(['ASHTON']) == {
             'ASHTON': {('OP1', '88'), ('OP1', 'cot'), ('OP1', '9')}}
+
+
+def test_direct_match_wins_over_an_alias_on_the_forward_path():
+    """OP2 88 is a timetable Line and also aliased to OP1 88: it keeps its own."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, 'gtfs.duckdb')
+        _build(path)
+        con = duckdb.connect(path)
+        con.execute("INSERT INTO gtfs_line_alias VALUES ('OP2','88','OP1','88',1,1.0,'learned')")
+        build_alias.build_line_resolved(con)
+        con.close()
+        _point_at(path)
+        assert gtfs.candidates('OP2', '88', 'A', 'C') == []          # OP1's endpoints, not OP2's
+        assert len(gtfs.candidates('OP2', '88', 'X', 'Y')) == 1
+        assert gtfs.line_route('OP2', '88')['operator'] == 'OP2'
+
+
+def test_line_localities_names_the_alias_spelling():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, 'gtfs.duckdb')
+        _build(path)
+        _point_at(path)
+        assert ('OP1', 'cot') in gtfs.line_localities(['ASHTON'])['ASHTON']
+
+
+def test_missing_resolver_table_caches_nothing_and_says_so(capsys):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, 'gtfs.duckdb')
+        _build(path)
+        con = duckdb.connect(path)
+        con.execute('DROP TABLE gtfs_line_resolved')
+        con.close()
+        _point_at(path)
+        gtfs.prime_routes([('OP1', '88', 'A', 'C')])
+        assert gtfs._cands == {}
+        assert '[gtfs] _load_candidates failed' in capsys.readouterr().out
 
 
 def test_prime_routes_batches_and_survives_hostile_values():
