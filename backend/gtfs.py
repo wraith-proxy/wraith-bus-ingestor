@@ -168,6 +168,13 @@ def stop(atco):
     return _stops.get(atco)
 
 
+# Both loaders resolve live spellings the same way, through the timetable's resolver.
+_RESOLVE_KEYS = (
+    'CREATE TEMP TABLE kr AS SELECT k.*, r.operator AS rop, r.line AS rln '
+    'FROM k LEFT JOIN gtfs_line_resolved r '
+    'ON r.live_operator = k.op AND r.live_line = k.ln')
+
+
 def _load_candidates(keys):
     """Fill _cands for many (operator, line, origin_ref, dest_ref) keys in one connection.
 
@@ -195,10 +202,7 @@ def _load_candidates(keys):
             'split_part(t, chr(31), 3), split_part(t, chr(31), 4) '
             'FROM (SELECT unnest(string_split(?, chr(30))) AS t)',
             [_pack(chr(31).join(_clean(f) for f in k) for k in keys)])
-        con.execute(
-            'CREATE TEMP TABLE kr AS SELECT k.*, r.operator AS rop, r.line AS rln '
-            'FROM k LEFT JOIN gtfs_line_resolved r '
-            'ON r.live_operator = k.op AND r.live_line = k.ln')
+        con.execute(_RESOLVE_KEYS)
         pats = con.execute(
             'SELECT kr.op, kr.ln, kr.o, kr.d, p.operator, p.line, p.direction, '
             'p.pattern_id, p.trip_share, p.is_circular '
@@ -515,10 +519,7 @@ def _load_lines(keys):
             'INSERT INTO k SELECT split_part(t, chr(31), 1), split_part(t, chr(31), 2), '
             'split_part(t, chr(31), 3) FROM (SELECT unnest(string_split(?, chr(30))) AS t)',
             [_pack(chr(31).join(_clean(f or '') for f in k) for k in keys)])
-        con.execute(
-            'CREATE TEMP TABLE kr AS SELECT k.*, r.operator AS rop, r.line AS rln '
-            'FROM k LEFT JOIN gtfs_line_resolved r '
-            'ON r.live_operator = k.op AND r.live_line = k.ln')
+        con.execute(_RESOLVE_KEYS)
         con.execute(
             'CREATE TEMP TABLE pick AS SELECT * FROM (SELECT kr.op, kr.ln, kr.d, '
             'p.operator AS pop, p.line AS pline, p.direction AS pdir, p.pattern_id AS pid, '
