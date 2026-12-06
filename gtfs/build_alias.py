@@ -4,6 +4,7 @@ A live (operator, line) that already exists in gtfs_route_patterns needs no
 alias. For the rest, a bus's origin_ref/dest_ref pin it to a GTFS pattern
 (first_atco/last_atco), which names the GTFS operator+line it really runs.
 Never raises on a QuestDB failure: degrades to the previous served table.
+build_line_resolved then turns the alias table into the Line-alias resolver.
 
 This module only reads QuestDB (a bounded 24h query) and writes into the
 DuckDB connection it is given; it must never write to QuestDB or to the
@@ -245,3 +246,38 @@ def build_alias(con, questdb_http, previous_db_path):
     _apply_allowlist(con)   # carried rows face the same allowlist
     _rules(con)
     return con.execute("select count(*) from gtfs_line_alias").fetchone()[0]
+
+
+def build_line_resolved(con):
+    """Build the Line table and the resolver from the patterns and the alias table.
+
+    gtfs_lines holds one row per timetable Line (Operator + Line number), taken
+    from the patterns so a Line with no named locality is kept.
+    gtfs_line_resolved maps each live spelling of a Line to the timetable Line
+    it names: every Line to itself, plus every Line alias. A direct match always
+    wins, because the fallback carry does not re-check it. The alias table is
+    read as it stands and the prefix rules are never regenerated here, so on a
+    fallback refresh the resolver degrades exactly as the alias table does.
+
+    Args:
+        con: DuckDB connection that already holds gtfs_route_patterns and
+            gtfs_line_alias.
+
+    Returns:
+        A (lines, resolved) tuple of row counts.
+    """
+    con.execute("""create or replace table gtfs_lines as
+        select distinct operator, line from gtfs_route_patterns order by operator, line""")
+    # Sorted on the timetable pair: the backend reads it in reverse (#146).
+    con.execute("""create or replace table gtfs_line_resolved as
+        select * from (
+          select operator as live_operator, line as live_line, operator, line from gtfs_lines
+          union all
+          select a.live_operator, a.live_line, a.gtfs_operator, a.gtfs_line
+          from gtfs_line_alias a anti join gtfs_lines l
+            on l.operator = a.live_operator and l.line = a.live_line)
+        order by operator, line, live_operator, live_line""")
+    return tuple(
+        con.execute(f"select count(*) from {t}").fetchone()[0]
+        for t in ("gtfs_lines", "gtfs_line_resolved")
+    )
