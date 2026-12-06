@@ -34,7 +34,7 @@ functions:
     description: >-
       Traverses LineStop.lineStopOnLine in sequence order to produce the polyline
       the map draws. Straight lines between consecutive stops, not the road
-      geometry, and subject to the merged-route caveat on ServiceNumber.
+      geometry, and subject to the merged-route caveat on LineNumber.
   searchLocalities:
     displayName: Search places
     implementation: backend/app.py::search

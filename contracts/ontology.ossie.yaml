@@ -39,7 +39,7 @@ ontology:
   type: ValueType
   extends: [String]
   description: Operator-minted vehicle reference. Not globally unique.
-- concept: ServiceNumber
+- concept: LineNumber
   type: ValueType
   extends: [String]
   description: >-
@@ -207,9 +207,9 @@ ontology:
   - name: lineId
     description: The service number the vehicle is working.
     roles:
-    - concept: ServiceNumber
+    - concept: LineNumber
     multiplicity: ManyToOne
-    verbalizes: ['{Vehicle} is working line {ServiceNumber}']
+    verbalizes: ['{Vehicle} is working line {LineNumber}']
   - name: journeyRef
     description: >-
       The operator's own code for the journey the vehicle is logged on to. Repeats
@@ -331,9 +331,9 @@ ontology:
       timetable's spelling, so it is not the journeyOnLine link: join a Vehicle
       on this, and a Line through journeyOnLine.
     roles:
-    - concept: ServiceNumber
+    - concept: LineNumber
     multiplicity: ManyToOne
-    verbalizes: ['{Journey} is logged on line {ServiceNumber}']
+    verbalizes: ['{Journey} is logged on line {LineNumber}']
   - name: journeyOnLine
     description: >-
       The Line the journey runs on, in the timetable's spelling. The live
@@ -389,9 +389,9 @@ ontology:
   - name: lineId
     description: The Line number, as the timetable spells it.
     roles:
-    - concept: ServiceNumber
+    - concept: LineNumber
     multiplicity: ManyToOne
-    verbalizes: ['{Line} has Line number {ServiceNumber}']
+    verbalizes: ['{Line} has Line number {LineNumber}']
   # No multiplicity: many-to-many.
   - name: lineServesLocality
     description: >-
@@ -434,9 +434,9 @@ ontology:
   - name: liveLine
     description: The Line number as the live feed spells it.
     roles:
-    - concept: ServiceNumber
+    - concept: LineNumber
     multiplicity: ManyToOne
-    verbalizes: ['{LineSpelling} is spelt with line {ServiceNumber}']
+    verbalizes: ['{LineSpelling} is spelt with line {LineNumber}']
   - name: spellingOfLine
     description: The timetable's Line this live spelling names. A direct match always wins over a Line alias.
     roles:
@@ -595,9 +595,9 @@ ontology:
       an operator-wide or global row. It can differ from the timetable's
       spelling, so it is not the travelTimeModelForLine link.
     roles:
-    - concept: ServiceNumber
+    - concept: LineNumber
     multiplicity: ManyToOne
-    verbalizes: ['{TravelTimeModel} is fitted for line {ServiceNumber}']
+    verbalizes: ['{TravelTimeModel} is fitted for line {LineNumber}']
   # The old lineHasTravelTimeModel, reversed: declared on the many side.
   - name: travelTimeModelForLine
     description: >-
@@ -690,9 +690,9 @@ ontology:
       differ from the timetable's spelling, so it is not the
       punctualityProfileForLine link.
     roles:
-    - concept: ServiceNumber
+    - concept: LineNumber
     multiplicity: ManyToOne
-    verbalizes: ['{PunctualityProfile} is observed for line {ServiceNumber}']
+    verbalizes: ['{PunctualityProfile} is observed for line {LineNumber}']
   # The old lineHasPunctualityProfile, reversed: declared on the many side.
   - name: punctualityProfileForLine
     description: >-

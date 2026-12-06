@@ -109,7 +109,7 @@ aimed times may be stale, etc.).
 
 The marts contract is in `contracts/bus-marts.odcs.yaml`. The ontology in
 `contracts/ontology.ossie.yaml` (Apache Ossie, with its mapping and local
-sidecar) names the semantic types (`AtcoCode`, `ServiceNumber`, `Direction`,
+sidecar) names the semantic types (`AtcoCode`, `LineNumber`, `Direction`,
 `HourBand`, etc.). Run `uv run python contracts/validate.py` to check it has
 not drifted from the contracts.
 

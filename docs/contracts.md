@@ -177,7 +177,7 @@ A binding is a chain: concept, mapping, dataset field, contract column.
 **Entities** are `Vehicle`, `Journey`, `Line`, `Operator`, `Stop`, `LineStop`,
 `Locality`, `TravelTimeModel` and `PunctualityProfile`. Each names the
 relationships that identify it. **Value types** such as `AtcoCode`,
-`ServiceNumber` or `RagStatus` are declared once, with any allowed values or
+`LineNumber` or `RagStatus` are declared once, with any allowed values or
 pattern. **Links** are relationships between entities: `ManyToOne`, `OneToOne`,
 or no multiplicity (`lineServesLocality` is many-to-many; `vehicleWorking` is
 derived and can match several journeys). Declared multiplicities are not
