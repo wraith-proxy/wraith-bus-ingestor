@@ -106,7 +106,7 @@ concept_mappings:
     - relationship: destinationAimedArrival
       object_mapping:
         expression: Journey.destinationAimedArrival
-    - relationship: journeyOnLine
+    - relationship: lineId
       object_mapping:
         expression: Journey.lineId
     - relationship: journeyEndsAt
@@ -115,20 +115,35 @@ concept_mappings:
 - concept: Line
   object_mappings:
   - referent_mappings:
+    - relationship: operatorRef
+      expression: Line.operatorRef
     - relationship: lineId
       expression: Line.lineId
+  # Every Line with a named locality is a Line too: the subject of lineServesLocality.
+  - referent_mappings:
+    - relationship: operatorRef
+      expression: LineLocality.operatorRef
+    - relationship: lineId
+      expression: LineLocality.lineId
   link_mappings:
   - object_mapping:
       referent_mappings:
+      - relationship: operatorRef
+        expression: Line.operatorRef
       - relationship: lineId
         expression: Line.lineId
     children:
+    - relationship: operatorRef
+      object_mapping:
+        expression: Line.operatorRef
     - relationship: lineId
       object_mapping:
         expression: Line.lineId
   # The tuples of the many-to-many come from the LineLocality join table.
   - object_mapping:
       referent_mappings:
+      - relationship: operatorRef
+        expression: LineLocality.operatorRef
       - relationship: lineId
         expression: LineLocality.lineId
     children:
@@ -141,6 +156,36 @@ concept_mappings:
       - relationship: stopsInLocality
         object_mapping:
           expression: LineLocality.stopCount
+# Mapped once, from LineSpelling alone. The links that cross from a live spelling
+# to the timetable's Line are derived through it, never mapped (ADR-0016).
+- concept: LineSpelling
+  object_mappings:
+  - referent_mappings:
+    - relationship: liveOperator
+      expression: LineSpelling.liveOperator
+    - relationship: liveLine
+      expression: LineSpelling.liveLine
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: liveOperator
+        expression: LineSpelling.liveOperator
+      - relationship: liveLine
+        expression: LineSpelling.liveLine
+    children:
+    - relationship: liveOperator
+      object_mapping:
+        expression: LineSpelling.liveOperator
+    - relationship: liveLine
+      object_mapping:
+        expression: LineSpelling.liveLine
+    - relationship: spellingOfLine
+      object_mapping:
+        referent_mappings:
+        - relationship: operatorRef
+          expression: LineSpelling.operatorRef
+        - relationship: lineId
+          expression: LineSpelling.lineId
 - concept: Stop
   object_mappings:
   - referent_mappings:
@@ -173,7 +218,11 @@ concept_mappings:
     - relationship: operatorRef
       expression: LineStop.operatorRef
     - relationship: lineStopOnLine
-      expression: LineStop.lineId
+      referent_mappings:
+      - relationship: operatorRef
+        expression: LineStop.operatorRef
+      - relationship: lineId
+        expression: LineStop.lineId
     - relationship: direction
       expression: LineStop.direction
     - relationship: patternId
@@ -186,7 +235,11 @@ concept_mappings:
       - relationship: operatorRef
         expression: LineStop.operatorRef
       - relationship: lineStopOnLine
-        expression: LineStop.lineId
+        referent_mappings:
+        - relationship: operatorRef
+          expression: LineStop.operatorRef
+        - relationship: lineId
+          expression: LineStop.lineId
       - relationship: direction
         expression: LineStop.direction
       - relationship: patternId
@@ -199,7 +252,11 @@ concept_mappings:
         expression: LineStop.operatorRef
     - relationship: lineStopOnLine
       object_mapping:
-        expression: LineStop.lineId
+        referent_mappings:
+        - relationship: operatorRef
+          expression: LineStop.operatorRef
+        - relationship: lineId
+          expression: LineStop.lineId
     - relationship: direction
       object_mapping:
         expression: LineStop.direction
@@ -246,7 +303,7 @@ concept_mappings:
   - referent_mappings:
     - relationship: operatorRef
       expression: TravelTimeModel.operatorRef
-    - relationship: travelTimeModelForLine
+    - relationship: lineId
       expression: TravelTimeModel.lineId
     - relationship: direction
       expression: TravelTimeModel.direction
@@ -259,7 +316,7 @@ concept_mappings:
       referent_mappings:
       - relationship: operatorRef
         expression: TravelTimeModel.operatorRef
-      - relationship: travelTimeModelForLine
+      - relationship: lineId
         expression: TravelTimeModel.lineId
       - relationship: direction
         expression: TravelTimeModel.direction
@@ -271,7 +328,7 @@ concept_mappings:
     - relationship: operatorRef
       object_mapping:
         expression: TravelTimeModel.operatorRef
-    - relationship: travelTimeModelForLine
+    - relationship: lineId
       object_mapping:
         expression: TravelTimeModel.lineId
     - relationship: direction
@@ -303,7 +360,7 @@ concept_mappings:
   - referent_mappings:
     - relationship: operatorRef
       expression: PunctualityProfile.operatorRef
-    - relationship: punctualityProfileForLine
+    - relationship: lineId
       expression: PunctualityProfile.lineId
     - relationship: direction
       expression: PunctualityProfile.direction
@@ -316,7 +373,7 @@ concept_mappings:
       referent_mappings:
       - relationship: operatorRef
         expression: PunctualityProfile.operatorRef
-      - relationship: punctualityProfileForLine
+      - relationship: lineId
         expression: PunctualityProfile.lineId
       - relationship: direction
         expression: PunctualityProfile.direction
@@ -328,7 +385,7 @@ concept_mappings:
     - relationship: operatorRef
       object_mapping:
         expression: PunctualityProfile.operatorRef
-    - relationship: punctualityProfileForLine
+    - relationship: lineId
       object_mapping:
         expression: PunctualityProfile.lineId
     - relationship: direction

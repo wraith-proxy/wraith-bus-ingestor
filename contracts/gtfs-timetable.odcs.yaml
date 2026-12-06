@@ -17,7 +17,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: 3b8e5f2a-7c41-4d96-a0e3-1f6d92b4c805
 name: wraith_bus_ingestor_gtfs_timetable
-version: 2.0.0
+version: 2.1.0
 status: draft
 domain: transit
 tenant: ghost-stack
@@ -199,6 +199,68 @@ schema:
       - {id: ga_buses, name: n_buses, logicalType: integer, physicalType: INTEGER}
       - {id: ga_share, name: share, logicalType: number, physicalType: DOUBLE}
       - {id: ga_source, name: source, logicalType: string, physicalType: VARCHAR, required: true, description: "'learned' or 'rule'."}
+
+  # ---------------------------------------------------------------------------
+  - id: gtfs_lines_obj
+    name: gtfs_lines
+    physicalName: gtfs_lines
+    logicalType: object
+    physicalType: table
+    businessName: Lines
+    description: >-
+      Every Line (Operator + Line number) the timetable publishes, in its own
+      spelling. Taken from the patterns, so a Line that calls in no named
+      locality is kept. Key columns only.
+    dataGranularityDescription: One row per (operator, line).
+    quality:
+      - id: gtfs_lines_has_rows
+        metric: rowCount
+        mustBeGreaterThan: 5000
+        dimension: completeness
+        severity: error
+      - id: gtfs_lines_grain_unique
+        metric: duplicateValues
+        mustBe: 0
+        dimension: uniqueness
+        severity: error
+        arguments:
+          properties: ['operator', 'line']
+    properties:
+      - {id: gn_op, name: operator, logicalType: string, physicalType: VARCHAR, required: true, primaryKey: true, primaryKeyPosition: 1, description: Agency NOC as the timetable spells it.}
+      - {id: gn_line, name: line, logicalType: string, physicalType: VARCHAR, required: true, primaryKey: true, primaryKeyPosition: 2, description: GTFS route_short_name.}
+
+  # ---------------------------------------------------------------------------
+  - id: gtfs_line_resolved_obj
+    name: gtfs_line_resolved
+    physicalName: gtfs_line_resolved
+    logicalType: object
+    physicalType: table
+    businessName: Line spellings resolved
+    description: >-
+      Maps each live spelling of a Line to the timetable Line it names: every
+      gtfs_lines row to itself, plus every gtfs_line_alias row. A direct match
+      always wins over an alias. Built from the alias table as it stands, so on
+      a fallback refresh it holds the Lines plus whatever aliases survived.
+      Sorted on (operator, line) for the reverse lookup.
+    dataGranularityDescription: One row per (live_operator, live_line).
+    quality:
+      - id: gtfs_line_resolved_has_rows
+        metric: rowCount
+        mustBeGreaterThan: 5000
+        dimension: completeness
+        severity: error
+      - id: gtfs_line_resolved_grain_unique
+        metric: duplicateValues
+        mustBe: 0
+        dimension: uniqueness
+        severity: error
+        arguments:
+          properties: ['live_operator', 'live_line']
+    properties:
+      - {id: gr_live_op, name: live_operator, logicalType: string, physicalType: VARCHAR, required: true, primaryKey: true, primaryKeyPosition: 1, description: Operator as the live feed spells it.}
+      - {id: gr_live_line, name: live_line, logicalType: string, physicalType: VARCHAR, required: true, primaryKey: true, primaryKeyPosition: 2, description: Line number as the live feed spells it.}
+      - {id: gr_op, name: operator, logicalType: string, physicalType: VARCHAR, required: true, description: The timetable Line's Operator; always a gtfs_lines row.}
+      - {id: gr_line, name: line, logicalType: string, physicalType: VARCHAR, required: true, description: The timetable Line's Line number.}
 
   # ---------------------------------------------------------------------------
   - id: gtfs_line_localities_obj

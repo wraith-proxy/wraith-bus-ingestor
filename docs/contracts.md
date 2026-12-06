@@ -146,6 +146,8 @@ replace the two marts that used to infer routes from pings.
 | `gtfs_route_patterns` | Each distinct stop sequence of a line, with `trip_share` |
 | `gtfs_route_stops` | The ordered stops of each pattern, with scheduled seconds from the first |
 | `gtfs_line_alias` | Reviewed live-label to timetable-label aliases (learned rows only if hand-accepted) |
+| `gtfs_lines` | One row per Line (Operator + Line number), taken from the patterns |
+| `gtfs_line_resolved` | Each live spelling of a Line mapped to its timetable Line: every Line to itself, plus the Line aliases |
 | `gtfs_line_localities` | Which Lines (Operator + Line number) call in which localities; the join behind `/search` |
 
 The structural limit is in the contract's `limitations`: **BODS GTFS has no TfL**,
@@ -205,6 +207,8 @@ contract files are not opened. It fails when:
 - any step of the binding chain does not resolve, including the datasets,
   fields, joins and metrics of the semantic model;
 - a dataset, or a field of one, is used by no mapping;
+- a join does not land on the full primary key of its target, so it could
+  match several rows (a join on half of `Line`'s key);
 - an entity has no identifier or objects, an entity or relationship has no
   description, or a relationship is neither mapped, derived nor computed;
 - a value type is not built on a base type, or has a constraint other than

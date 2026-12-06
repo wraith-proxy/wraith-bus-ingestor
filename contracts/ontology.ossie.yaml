@@ -43,9 +43,9 @@ ontology:
   type: ValueType
   extends: [String]
   description: >-
-    A published service number. DELIBERATELY NOT a route identifier: the same
-    number is used by unrelated operators in different towns, so it identifies
-    what is painted on the front of the bus, nothing more. Examples: '192', 'X66', '88'.
+    A Line number: the label painted on the front of the bus. Not unique:
+    dozens of operators run a '2'. A Line is Operator plus Line number, so a
+    Line number alone names no Line. Examples: '192', 'X66', '88'.
 - concept: AtcoCode
   type: ValueType
   extends: [String]
@@ -233,7 +233,7 @@ ontology:
     - >-
       Vehicle.journeyRef == Journey.journeyRef AND
       Vehicle.vehicleOperatedBy.operatorRef == Journey.operatorRef AND
-      Vehicle.lineId == Journey.journeyOnLine.lineId
+      Vehicle.lineId == Journey.lineId
     verbalizes:
     - '{Vehicle} is currently working {Journey}'
     - '{Journey} is worked by {Vehicle}'
@@ -325,11 +325,31 @@ ontology:
     - concept: EpochMillis
     multiplicity: ManyToOne
     verbalizes: ['{Journey} is due to arrive at {EpochMillis}']
+  - name: lineId
+    description: >-
+      The live feed's spelling of the Line number. It can differ from the
+      timetable's spelling, so it is not the journeyOnLine link: join a Vehicle
+      on this, and a Line through journeyOnLine.
+    roles:
+    - concept: ServiceNumber
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} is logged on line {ServiceNumber}']
   - name: journeyOnLine
-    description: The published service number the journey runs on.
+    description: >-
+      The Line the journey runs on, in the timetable's spelling. The live
+      (operatorRef, lineId) resolves through LineSpelling, so a Line alias
+      reaches its Line: NCTR's live NT1 is the timetable's NCTR Line 1
+      (ADR-0016). A journey with no operator, or a live spelling the
+      timetable does not know, runs on no Line.
     roles:
     - concept: Line
     multiplicity: ManyToOne
+    derived_by:
+    - >-
+      Journey.operatorRef == LineSpelling.liveOperator AND
+      Journey.lineId == LineSpelling.liveLine AND
+      LineSpelling.spellingOfLine.operatorRef == Line.operatorRef AND
+      LineSpelling.spellingOfLine.lineId == Line.lineId
     verbalizes: ['{Journey} runs on {Line}']
   - name: journeyEndsAt
     description: The feed's reference for the stop the journey ends at.
@@ -355,17 +375,23 @@ ontology:
 - concept: Line
   type: EntityType
   description: >-
-    A published service number. See ServiceNumber -- this is not a unique
-    route. Known from the timetable, so London (no timetable) has no Line
-    objects.
-  identify_by: [lineId]
+    An operator's service, identified by Operator plus Line number. A Line
+    number alone names no Line. Known from the timetable and in its
+    spelling, so London (no timetable) has no Line objects.
+  identify_by: [operatorRef, lineId]
   relationships:
+  - name: operatorRef
+    description: The National Operator Code of the operator running the Line, as the timetable spells it.
+    roles:
+    - concept: OperatorRef
+    multiplicity: ManyToOne
+    verbalizes: ['{Line} is run by operator {OperatorRef}']
   - name: lineId
-    description: The published service number.
+    description: The Line number, as the timetable spells it.
     roles:
     - concept: ServiceNumber
-    multiplicity: OneToOne
-    verbalizes: ['{Line} is identified by {ServiceNumber}']
+    multiplicity: ManyToOne
+    verbalizes: ['{Line} has Line number {ServiceNumber}']
   # No multiplicity: many-to-many.
   - name: lineServesLocality
     description: >-
@@ -388,6 +414,37 @@ ontology:
     - concept: StopCount
     multiplicity: ManyToOne
     verbalizes: ['{Line} calls in {Locality} at {StopCount} stops']
+- concept: LineSpelling
+  type: EntityType
+  description: >-
+    One live spelling of a Line (Operator and Line number) and the timetable
+    Line it names: every timetable Line spells itself, and each reviewed Line
+    alias adds a spelling. Without it every Line alias stops resolving, all of
+    Nottingham City Transport (NCTR) among them, since the live feed spells
+    NCTR's Line 1 as NT1 (ADR-0016). The links journeyOnLine,
+    travelTimeModelForLine and punctualityProfileForLine are derived through it.
+  identify_by: [liveOperator, liveLine]
+  relationships:
+  - name: liveOperator
+    description: The National Operator Code as the live feed spells it.
+    roles:
+    - concept: OperatorRef
+    multiplicity: ManyToOne
+    verbalizes: ['{LineSpelling} is spelt with operator {OperatorRef}']
+  - name: liveLine
+    description: The Line number as the live feed spells it.
+    roles:
+    - concept: ServiceNumber
+    multiplicity: ManyToOne
+    verbalizes: ['{LineSpelling} is spelt with line {ServiceNumber}']
+  - name: spellingOfLine
+    description: The timetable's Line this live spelling names. A direct match always wins over a Line alias.
+    roles:
+    - concept: Line
+    multiplicity: ManyToOne
+    verbalizes:
+    - '{LineSpelling} spells {Line}'
+    - '{Line} is spelt {LineSpelling}'
 - concept: Stop
   type: EntityType
   description: >-
@@ -524,7 +581,7 @@ ontology:
   description: >-
     A fitted linear regression of remaining seconds on remaining kilometres for
     one temporal grain. The coefficients are the model; there is no artefact.
-  identify_by: [operatorRef, travelTimeModelForLine, direction, dayType, hourBand]
+  identify_by: [operatorRef, lineId, direction, dayType, hourBand]
   relationships:
   - name: operatorRef
     description: The operator the model was fitted for, or '*' on the global row only (ADR-0015).
@@ -532,14 +589,32 @@ ontology:
     - concept: OperatorRef
     multiplicity: ManyToOne
     verbalizes: ['{TravelTimeModel} is fitted for operator {OperatorRef}']
+  - name: lineId
+    description: >-
+      The live spelling of the Line number the model was fitted for, or '*' on
+      an operator-wide or global row. It can differ from the timetable's
+      spelling, so it is not the travelTimeModelForLine link.
+    roles:
+    - concept: ServiceNumber
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} is fitted for line {ServiceNumber}']
   # The old lineHasTravelTimeModel, reversed: declared on the many side.
   - name: travelTimeModelForLine
     description: >-
-      The line the model was fitted for. '*' marks an operator-wide or global
-      fallback row and is not a published service number.
+      The Line the model was fitted for. The live (operatorRef, lineId)
+      resolves through LineSpelling, so a Line alias reaches its Line: NCTR's
+      live NT1 is the timetable's NCTR Line 1 (ADR-0016). '*' marks an
+      operator-wide or global fallback row. No live spelling is '*', so those
+      rows resolve to no Line.
     roles:
     - concept: Line
     multiplicity: ManyToOne
+    derived_by:
+    - >-
+      TravelTimeModel.operatorRef == LineSpelling.liveOperator AND
+      TravelTimeModel.lineId == LineSpelling.liveLine AND
+      LineSpelling.spellingOfLine.operatorRef == Line.operatorRef AND
+      LineSpelling.spellingOfLine.lineId == Line.lineId
     verbalizes:
     - '{TravelTimeModel} models {Line}'
     - '{Line} is modelled by {TravelTimeModel}'
@@ -599,7 +674,7 @@ ontology:
     Observed lateness at journey end for a line and temporal grain. Proposed
     rather than active: it needs aimed times, which have only been captured
     since 2026-09-12, so it is legitimately empty on a fresh install.
-  identify_by: [operatorRef, punctualityProfileForLine, direction, dayType, hourBand]
+  identify_by: [operatorRef, lineId, direction, dayType, hourBand]
   relationships:
   # A Line is (operator, line): a Line number alone names no Line, so the
   # profile is keyed by Operator too, and there is no pooled '*' operator (#134).
@@ -609,12 +684,30 @@ ontology:
     - concept: OperatorRef
     multiplicity: ManyToOne
     verbalizes: ['{PunctualityProfile} is observed for operator {OperatorRef}']
+  - name: lineId
+    description: >-
+      The live spelling of the Line number the profile summarises. It can
+      differ from the timetable's spelling, so it is not the
+      punctualityProfileForLine link.
+    roles:
+    - concept: ServiceNumber
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} is observed for line {ServiceNumber}']
   # The old lineHasPunctualityProfile, reversed: declared on the many side.
   - name: punctualityProfileForLine
-    description: The line whose lateness the profile summarises.
+    description: >-
+      The Line whose lateness the profile summarises. The live (operatorRef,
+      lineId) resolves through LineSpelling, so a Line alias reaches its Line:
+      NCTR's live NT1 is the timetable's NCTR Line 1 (ADR-0016).
     roles:
     - concept: Line
     multiplicity: ManyToOne
+    derived_by:
+    - >-
+      PunctualityProfile.operatorRef == LineSpelling.liveOperator AND
+      PunctualityProfile.lineId == LineSpelling.liveLine AND
+      LineSpelling.spellingOfLine.operatorRef == Line.operatorRef AND
+      LineSpelling.spellingOfLine.lineId == Line.lineId
     verbalizes:
     - '{PunctualityProfile} profiles {Line}'
     - '{Line} has punctuality {PunctualityProfile}'

@@ -319,6 +319,37 @@ def test_model_relationship_naming_an_undeclared_field_fails(tmp_path):
     assert_fails(case.run(tmp_path), "r", "'zzz'")
 
 
+def join(name, source, from_columns, target, to_columns):
+    """One semantic-model relationship (an equi-join)."""
+    return {
+        "name": name,
+        "from": source,
+        "from_columns": from_columns,
+        "to": target,
+        "to_columns": to_columns,
+    }
+
+
+def test_relationship_onto_the_full_target_primary_key_passes(tmp_path):
+    case = Case()
+    case.model["relationships"] = [join("r", "Thing", ["ownerRef"], "Owner", ["ownerRef"])]
+    assert case.run(tmp_path).failures == []
+
+
+def test_relationship_onto_half_the_target_primary_key_fails(tmp_path):
+    """A join on half a key fans out: one row can match several objects."""
+    case = Case()
+    case.model["datasets"][1]["primary_key"] = ["ownerRef", "code"]
+    case.model["relationships"] = [join("r", "Owner", ["ownerRef"], "Thing", ["ownerRef"])]
+    assert_fails(case.run(tmp_path), "r", "primary key", "code")
+
+
+def test_relationship_onto_a_non_key_column_fails(tmp_path):
+    case = Case()
+    case.model["relationships"] = [join("r", "Owner", ["ownerRef"], "Thing", ["code"])]
+    assert_fails(case.run(tmp_path), "r", "primary key")
+
+
 def test_metric_naming_an_undeclared_field_fails(tmp_path):
     case = Case()
     case.model["metrics"][0]["expression"]["sql"] = "SUM(Thing.missing)"
@@ -773,10 +804,11 @@ def test_real_ontology_holds_the_positions_batch():
         "recordedAt", "lineId", "journeyRef", "delaySeconds", "delaySource", "ragStatus",
         "predictedArrival", "remainingKm",
     }
-    # the foreign keys are links now: no lineId, originRef or destinationRef
+    # the foreign keys are links now: no originRef or destinationRef. lineId stays as
+    # the live spelling of the Line number, beside the journeyOnLine link.
     assert relationships["Journey"] == {
         "operatorRef", "journeyRef", "journeyStartsAt", "originAimedDeparture", "direction",
-        "destinationAimedArrival", "journeyOnLine", "journeyEndsAt", "isCircular",
+        "destinationAimedArrival", "lineId", "journeyOnLine", "journeyEndsAt", "isCircular",
     }
 
 
@@ -823,22 +855,24 @@ def test_real_ontology_holds_the_marts_batch():
         "longitude": ["Float"], "stopCount": ["Integer"],
     }
     assert targets["TravelTimeModel"] == {
-        "operatorRef": ["OperatorRef"], "travelTimeModelForLine": ["Line"],
-        "direction": ["DirectionOrAll"], "dayType": ["DayTypeOrAll"],
-        "hourBand": ["HourBandOrAll"], "slopeSecondsPerKm": ["Float"],
+        "operatorRef": ["OperatorRef"], "lineId": ["ServiceNumber"],
+        "travelTimeModelForLine": ["Line"], "direction": ["DirectionOrAll"],
+        "dayType": ["DayTypeOrAll"], "hourBand": ["HourBandOrAll"], "slopeSecondsPerKm": ["Float"],
         "interceptSeconds": ["Float"], "rSquared": ["Float"], "observations": ["Integer"],
         "meanSpeedKmh": ["Float"],
     }
     assert targets["PunctualityProfile"] == {
-        "operatorRef": ["OperatorRef"], "punctualityProfileForLine": ["Line"],
-        "direction": ["Direction"], "dayType": ["DayType"], "hourBand": ["HourBand"],
+        "operatorRef": ["OperatorRef"], "lineId": ["ServiceNumber"],
+        "punctualityProfileForLine": ["Line"], "direction": ["Direction"], "dayType": ["DayType"],
+        "hourBand": ["HourBand"],
         "medianDelaySeconds": ["DelaySecondsStat"], "p90DelaySeconds": ["DelaySecondsStat"],
         "journeyCount": ["Integer"],
     }
-    # A Line is (operator, line): the profile is keyed by Operator too (#136)
-    assert concepts["PunctualityProfile"]["identify_by"] == [
-        "operatorRef", "punctualityProfileForLine", "direction", "dayType", "hourBand",
-    ]
+    # Keyed by the live pair, Operator too (#136): a '*' row is a model, but names no Line
+    for name in ("TravelTimeModel", "PunctualityProfile"):
+        assert concepts[name]["identify_by"] == [
+            "operatorRef", "lineId", "direction", "dayType", "hourBand",
+        ]
     datasets = {d["name"]: d for d in real("metrics.ossie.yaml")["datasets"]}
     assert datasets["PunctualityProfile"]["primary_key"] == [
         "operatorRef", "lineId", "direction", "dayType", "hourBand",
@@ -858,11 +892,146 @@ def test_real_ontology_holds_the_marts_batch():
     ]
 
 
+def test_real_line_is_identified_by_operator_and_line_number():
+    """A Line number alone names no Line: two operators' "2" are two Lines (#143)."""
+    line = real_concepts()["Line"]
+    assert line["identify_by"] == ["operatorRef", "lineId"]
+    roles = {r["name"]: r["roles"][0]["concept"] for r in line["relationships"]}
+    assert roles["operatorRef"] == "OperatorRef" and roles["lineId"] == "ServiceNumber"
+    datasets = {d["name"]: d for d in real("metrics.ossie.yaml")["datasets"]}
+    # one row per Line, so the key is unique in its table
+    assert datasets["Line"]["source"] == "gtfs.gtfs_lines"
+    assert datasets["Line"]["primary_key"] == ["operatorRef", "lineId"]
+    assert datasets["LineLocality"]["primary_key"] == ["operatorRef", "lineId", "localityNorm"]
+
+
+def test_real_links_to_a_line_resolve_live_spellings_through_line_spelling():
+    """Live spelling crosses to timetable spelling through LineSpelling; the rest join directly."""
+    joins = {
+        r["name"]: (r["from"], r["from_columns"], r["to"], r["to_columns"])
+        for r in real("metrics.ossie.yaml")["relationships"]
+    }
+    live = ["operatorRef", "lineId"]
+    spelling = ["liveOperator", "liveLine"]
+    assert {name: joins[name] for name in LINKS_TO_A_LINE} == {
+        "journeyOnLine": ("Journey", live, "LineSpelling", spelling),
+        "lineHasTravelTimeModel": ("TravelTimeModel", live, "LineSpelling", spelling),
+        "lineHasPunctualityProfile": ("PunctualityProfile", live, "LineSpelling", spelling),
+        "lineSpellingIsLine": ("LineSpelling", live, "Line", live),
+        "lineCallsAt": ("LineStop", live, "Line", live),
+        "lineLocalityIsLine": ("LineLocality", live, "Line", live),
+    }
+    datasets = {d["name"]: d for d in real("metrics.ossie.yaml")["datasets"]}
+    lookup = datasets["LineSpelling"]
+    assert lookup["source"] == "gtfs.gtfs_line_resolved"
+    assert lookup["primary_key"] == spelling
+    assert sorted(f["name"] for f in lookup["fields"]) == sorted(spelling + live)
+
+
+def test_real_line_spelling_says_why_it_exists():
+    """Without the resolver Nottingham drops out, so its descriptions say so before anyone
+    "simplifies" it away."""
+    lookup = next(d for d in real("metrics.ossie.yaml")["datasets"] if d["name"] == "LineSpelling")
+    text = " ".join(lookup["description"].split())
+    assert "many-to-one lookup" in text and "not a join table" in text
+    joins = {r["name"]: r for r in real("metrics.ossie.yaml")["relationships"]}
+    links = {
+        f"{name}.{r['name']}": r
+        for name, concept in real_concepts().items()
+        for r in concept.get("relationships", [])
+    }
+    crossing = (
+        "Journey.journeyOnLine",
+        "TravelTimeModel.travelTimeModelForLine",
+        "PunctualityProfile.punctualityProfileForLine",
+    )
+    for node in [lookup, *(joins[n] for n in CROSSING_LINKS), *(links[n] for n in crossing)]:
+        text = " ".join(node["description"].split())
+        assert "ADR-0016" in text and "NCTR" in text, text
+
+
+def test_real_line_and_service_number_read_as_the_glossary_does():
+    concepts = real_concepts()
+    for name in ("Line", "ServiceNumber"):
+        text = " ".join(concepts[name]["description"].split())
+        assert "Operator plus Line number" in text, text
+
+
+def test_real_crossing_links_derive_their_line_through_line_spelling():
+    """The live pair is a value; Line identity is derived through LineSpelling (ADR-0016)."""
+    concepts = real_concepts()
+    spelling = concepts["LineSpelling"]
+    assert spelling["identify_by"] == ["liveOperator", "liveLine"]
+    roles = {r["name"]: r["roles"][0]["concept"] for r in spelling["relationships"]}
+    assert roles == {
+        "liveOperator": "OperatorRef", "liveLine": "ServiceNumber", "spellingOfLine": "Line",
+    }
+    hop = (
+        "LineSpelling.spellingOfLine.operatorRef == Line.operatorRef AND "
+        "LineSpelling.spellingOfLine.lineId == Line.lineId"
+    )
+    for name, link in (
+        ("Journey", "journeyOnLine"),
+        ("TravelTimeModel", "travelTimeModelForLine"),
+        ("PunctualityProfile", "punctualityProfileForLine"),
+    ):
+        relation = next(r for r in concepts[name]["relationships"] if r["name"] == link)
+        assert relation["derived_by"] == [
+            f"{name}.operatorRef == LineSpelling.liveOperator AND "
+            f"{name}.lineId == LineSpelling.liveLine AND {hop}"
+        ]
+
+
+def _objects(concepts, concept, node):
+    """(concept, node) for the object a mapping node forms and each object it refers to."""
+    yield concept, node
+    for referent in node.get("referent_mappings", []):
+        relation = next(
+            r for r in concepts[concept]["relationships"] if r["name"] == referent["relationship"]
+        )
+        yield from _objects(concepts, relation["roles"][0]["concept"], referent)
+
+
+def test_real_line_objects_come_from_the_timetable_alone():
+    """A live pair forms no Line, so a '*' travel-time model row yields no Line link."""
+    concepts = real_concepts()
+    sources = {d["name"]: d["source"] for d in real("metrics.ossie.yaml")["datasets"]}
+    found = set()
+
+    def child(owner, node, depth):
+        roles = next(
+            r for r in concepts[owner]["relationships"] if r["name"] == node["relationship"]
+        )["roles"]
+        visit(roles[depth]["concept"], node["object_mapping"])
+        for grandchild in node.get("children", []):
+            child(owner, grandchild, depth + 1)
+
+    def visit(concept, node):
+        for name, part in _objects(concepts, concept, node):
+            if name == "Line":
+                found.update(e.split(".")[0] for e in _expressions(part))
+
+    for entry in real("mapping.ossie.yaml")["concept_mappings"]:
+        concept = entry["concept"]
+        for node in entry["object_mappings"]:
+            visit(concept, node)
+        for link in entry.get("link_mappings", []):
+            visit(concept, link["object_mapping"])
+            for node in link.get("children", []):
+                child(concept, node, 0)
+    assert found == {"Line", "LineLocality", "LineStop", "LineSpelling"}
+    assert {sources[name].split(".")[0] for name in found} == {"gtfs"}
+
+
+CROSSING_LINKS = ("journeyOnLine", "lineHasTravelTimeModel", "lineHasPunctualityProfile")
+LINKS_TO_A_LINE = (*CROSSING_LINKS, "lineSpellingIsLine", "lineCallsAt", "lineLocalityIsLine")
+
+
 def test_real_line_calls_at_declared_from_the_one_side_fails(tmp_path):
     """lineCallsAt on the one side (Line to LineStop) is one-to-many, never ManyToOne."""
     line_stop = refs(
         operatorRef="LineStop.operatorRef",
-        lineStopOnLine="LineStop.lineId",
+        lineStopOnLine=refs(operatorRef="LineStop.operatorRef", lineId="LineStop.lineId"),
         direction="LineStop.direction",
         patternId="LineStop.patternId",
         sequence="LineStop.sequence",
@@ -878,7 +1047,9 @@ def test_real_line_calls_at_declared_from_the_one_side_fails(tmp_path):
             "relationship": "lineCallsAt",
             "object_mapping": {"referent_mappings": line_stop},
         }
-        subject = {"referent_mappings": refs(lineId="LineStop.lineId")}
+        subject = {
+            "referent_mappings": refs(operatorRef="LineStop.operatorRef", lineId="LineStop.lineId")
+        }
         line["link_mappings"].append({"object_mapping": subject, "children": [child]})
 
     res = check_real(tmp_path, ontology=declare, mapping=map_it)
@@ -1501,7 +1672,7 @@ def test_real_vehicle_working_matches_operator_and_line_and_says_it_is_ambiguous
     assert working["derived_by"] == [
         "Vehicle.journeyRef == Journey.journeyRef AND "
         "Vehicle.vehicleOperatedBy.operatorRef == Journey.operatorRef AND "
-        "Vehicle.lineId == Journey.journeyOnLine.lineId"
+        "Vehicle.lineId == Journey.lineId"
     ]
     for text in (
         working["description"],
@@ -1597,10 +1768,11 @@ EXPRESSIONS = {
         "direction": "Journey.direction",
         "destinationAimedArrival": "Journey.destinationAimedArrival",
         "journeyStartsAt": "Journey.originRef",
-        "journeyOnLine": "Journey.lineId",
+        "lineId": "Journey.lineId",
         "journeyEndsAt": "Journey.destinationRef",
     },
     "Line": {
+        "operatorRef": "Line.operatorRef | LineLocality.operatorRef",
         "lineId": "Line.lineId | LineLocality.lineId",
         "lineServesLocality": "LineLocality.localityNorm",
         "stopsInLocality": "LineLocality.stopCount",
@@ -1618,7 +1790,7 @@ EXPRESSIONS = {
         "patternId": "LineStop.patternId",
         "sequence": "LineStop.sequence",
         "scheduledSecondsFromOrigin": "LineStop.scheduledSecondsFromOrigin",
-        "lineStopOnLine": "LineStop.lineId",
+        "lineStopOnLine": "LineStop.lineId | LineStop.operatorRef",
         "lineStopIsStop": "LineStop.atcoCode",
     },
     "Locality": {
@@ -1638,7 +1810,7 @@ EXPRESSIONS = {
         "rSquared": "TravelTimeModel.rSquared",
         "observations": "TravelTimeModel.observations",
         "meanSpeedKmh": "TravelTimeModel.meanSpeedKmh",
-        "travelTimeModelForLine": "TravelTimeModel.lineId",
+        "lineId": "TravelTimeModel.lineId",
     },
     "PunctualityProfile": {
         "operatorRef": "PunctualityProfile.operatorRef",
@@ -1648,7 +1820,12 @@ EXPRESSIONS = {
         "medianDelaySeconds": "PunctualityProfile.medianDelaySeconds",
         "p90DelaySeconds": "PunctualityProfile.p90DelaySeconds",
         "journeyCount": "PunctualityProfile.journeyCount",
-        "punctualityProfileForLine": "PunctualityProfile.lineId",
+        "lineId": "PunctualityProfile.lineId",
+    },
+    "LineSpelling": {
+        "liveOperator": "LineSpelling.liveOperator",
+        "liveLine": "LineSpelling.liveLine",
+        "spellingOfLine": "LineSpelling.lineId | LineSpelling.operatorRef",
     },
 }
 
@@ -1656,7 +1833,6 @@ EXPRESSIONS = {
 MULTIPLICITIES = {
     "OneToOne": {
         "Operator": "operatorRef",
-        "Line": "lineId",
         "Stop": "atcoCode",
         "Locality": "localityNorm",
     },
@@ -1668,9 +1844,9 @@ MULTIPLICITIES = {
         ),
         "Journey": (
             "operatorRef journeyRef journeyStartsAt originAimedDeparture direction "
-            "destinationAimedArrival journeyOnLine journeyEndsAt isCircular"
+            "destinationAimedArrival lineId journeyOnLine journeyEndsAt isCircular"
         ),
-        "Line": "stopsInLocality",
+        "Line": "operatorRef lineId stopsInLocality",
         "Stop": "stopName localityName latitude longitude",
         "LineStop": (
             "operatorRef lineStopOnLine direction patternId sequence lineStopIsStop "
@@ -1678,13 +1854,14 @@ MULTIPLICITIES = {
         ),
         "Locality": "localityName latitude longitude stopCount",
         "TravelTimeModel": (
-            "operatorRef travelTimeModelForLine direction dayType hourBand "
+            "operatorRef lineId travelTimeModelForLine direction dayType hourBand "
             "slopeSecondsPerKm interceptSeconds rSquared observations meanSpeedKmh"
         ),
         "PunctualityProfile": (
-            "operatorRef punctualityProfileForLine direction dayType hourBand "
+            "operatorRef lineId punctualityProfileForLine direction dayType hourBand "
             "medianDelaySeconds p90DelaySeconds journeyCount"
         ),
+        "LineSpelling": "liveOperator liveLine spellingOfLine",
     },
     None: {
         "Vehicle": "vehicleWorking",

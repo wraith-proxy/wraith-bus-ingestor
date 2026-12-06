@@ -22,6 +22,9 @@
 #     relationships need the "to" side to be a key); the ontology derives it.
 #   - lineServesLocality: many-to-many, so it is two joins through the
 #     LineLocality join table.
+# journeyOnLine, lineHasTravelTimeModel and lineHasPunctualityProfile join a live
+# spelling of a Line to LineSpelling, and lineSpellingIsLine takes it on to the
+# timetable's Line (ADR-0016). Every join lands on the full key of its target.
 #   - median/p90 delay: not additive across grains, so not a metric.
 # No field is marked a time dimension: no mart has a time column (see ticket #52).
 ---
@@ -116,12 +119,17 @@ datasets:
       sql: dest_aimed_arr
     datatype: Integer
 - name: Line
-  source: gtfs.gtfs_line_localities
+  source: gtfs.gtfs_lines
   primary_key:
+  - operatorRef
   - lineId
-  description: A published service number. See ServiceNumber -- this is not a unique route. Known from
-    the timetable, so London (no timetable) has no Line objects.
+  description: An operator's service, identified by Operator plus Line number, in the timetable's
+    spelling. One row per Line. Known from the timetable, so London (no timetable) has no Line objects.
   fields:
+  - name: operatorRef
+    expression:
+      sql: operator
+    datatype: String
   - name: lineId
     expression:
       sql: line
@@ -327,12 +335,17 @@ datasets:
 - name: LineLocality
   source: gtfs.gtfs_line_localities
   primary_key:
+  - operatorRef
   - lineId
   - localityNorm
   description: Join table behind lineServesLocality (many-to-many; the joins here are
     many-to-one, so it is two of them through this dataset). Published from the timetable, not
     observed.
   fields:
+  - name: operatorRef
+    expression:
+      sql: operator
+    datatype: String
   - name: lineId
     expression:
       sql: line
@@ -345,6 +358,33 @@ datasets:
     expression:
       sql: n_stops
     datatype: Integer
+- name: LineSpelling
+  source: gtfs.gtfs_line_resolved
+  primary_key:
+  - liveOperator
+  - liveLine
+  description: "Resolves each live spelling of a Line (Operator and Line number) to the timetable's
+    Line: every timetable Line to itself, plus each reviewed Line alias. A many-to-one lookup, not
+    a join table like LineLocality: each live spelling names exactly one Line. Without it every Line
+    alias stops resolving, all of Nottingham City Transport (NCTR) among them, since the live feed
+    spells NCTR's Line 1 as NT1 (ADR-0016)."
+  fields:
+  - name: liveOperator
+    expression:
+      sql: live_operator
+    datatype: String
+  - name: liveLine
+    expression:
+      sql: live_line
+    datatype: String
+  - name: operatorRef
+    expression:
+      sql: operator
+    datatype: String
+  - name: lineId
+    expression:
+      sql: line
+    datatype: String
 relationships:
 - name: vehicleOperatedBy
   from: Vehicle
@@ -354,12 +394,15 @@ relationships:
   to_columns:
   - operatorRef
 - name: journeyOnLine
+  description: The live spelling of the Journey's Line, resolved through LineSpelling, so a Line alias such as NCTR's NT1 reaches the timetable's Line 1 (ADR-0016).
   from: Journey
   from_columns:
+  - operatorRef
   - lineId
-  to: Line
+  to: LineSpelling
   to_columns:
-  - lineId
+  - liveOperator
+  - liveLine
 - name: journeyStartsAt
   from: Journey
   from_columns:
@@ -377,9 +420,11 @@ relationships:
 - name: lineCallsAt
   from: LineStop
   from_columns:
+  - operatorRef
   - lineId
   to: Line
   to_columns:
+  - operatorRef
   - lineId
 - name: lineStopIsStop
   from: LineStop
@@ -389,25 +434,42 @@ relationships:
   to_columns:
   - atcoCode
 - name: lineHasTravelTimeModel
+  description: The live spelling of the model's Line, resolved through LineSpelling, so a Line alias such as NCTR's NT1 reaches the timetable's Line 1 (ADR-0016).
   from: TravelTimeModel
   from_columns:
+  - operatorRef
   - lineId
-  to: Line
+  to: LineSpelling
   to_columns:
-  - lineId
+  - liveOperator
+  - liveLine
 - name: lineHasPunctualityProfile
+  description: The live spelling of the profile's Line, resolved through LineSpelling, so a Line alias such as NCTR's NT1 reaches the timetable's Line 1 (ADR-0016).
   from: PunctualityProfile
   from_columns:
+  - operatorRef
   - lineId
-  to: Line
+  to: LineSpelling
   to_columns:
-  - lineId
+  - liveOperator
+  - liveLine
 - name: lineLocalityIsLine
   from: LineLocality
   from_columns:
+  - operatorRef
   - lineId
   to: Line
   to_columns:
+  - operatorRef
+  - lineId
+- name: lineSpellingIsLine
+  from: LineSpelling
+  from_columns:
+  - operatorRef
+  - lineId
+  to: Line
+  to_columns:
+  - operatorRef
   - lineId
 - name: lineLocalityIsLocality
   from: LineLocality

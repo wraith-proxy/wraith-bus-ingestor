@@ -4,7 +4,8 @@
 Downloads the public feed, loads it into a STAGING DuckDB, runs gtfs/patterns.sql
 to derive the serving tables (gtfs_route_patterns, gtfs_route_stops,
 gtfs_line_localities), learns gtfs_line_alias from the live feed (build_alias.py,
-never fatal), checks the result is sane, and only then atomically renames the staging file over the
+never fatal), builds gtfs_lines and the gtfs_line_resolved resolver from them,
+checks the result is sane, and only then atomically renames the staging file over the
 live one. A bad or half-vanished feed therefore never replaces a good one.
 
 shapes.txt (2.57GB) is never extracted: OSRM already does geometry.
@@ -369,9 +370,50 @@ def verify(con):
             )
         if dup:
             bad.append(f'{dup:,} (live_operator, live_line) pairs appear twice in gtfs_line_alias')
+    bad += verify_lines(con)
     if bad:
         raise RuntimeError('verification failed: ' + '; '.join(bad))
     return n
+
+
+def verify_lines(con):
+    """Check the Line table and the resolver against invariants that hold in every state.
+
+    Never checks the alias count: the resolver degrades with the alias table,
+    so few or no aliases is not a failure.
+
+    Args:
+        con: DuckDB connection to the staging database.
+
+    Returns:
+        A list of failure messages, empty when every check passes.
+    """
+    bad = [f'{t} does not exist' for t in ('gtfs_lines', 'gtfs_line_resolved')
+           if not con.execute('SELECT count(*) FROM duckdb_tables() WHERE table_name = ?',
+                              [t]).fetchone()[0]]
+    if bad:
+        return bad
+
+    def one(sql):
+        """Run a query and return its first column of the first row."""
+        return con.execute(sql).fetchone()[0]
+
+    for t, key in (('gtfs_lines', 'operator, line'),
+                   ('gtfs_line_resolved', 'live_operator, live_line')):
+        dup = one(f'SELECT count(*) FROM (SELECT 1 FROM {t} GROUP BY {key} HAVING count(*) > 1)')
+        if dup:
+            bad.append(f'{dup:,} ({key}) pairs appear twice in {t}')
+    identity = ("SELECT operator, line FROM gtfs_line_resolved "
+                "WHERE live_operator = operator AND live_line = line")
+    off = one(f'SELECT count(*) FROM (({identity}) EXCEPT (SELECT operator, line FROM gtfs_lines) '
+              f'UNION ALL ((SELECT operator, line FROM gtfs_lines) EXCEPT ({identity})))')
+    if off:
+        bad.append(f'gtfs_line_resolved identity rows differ from gtfs_lines by {off:,} Lines')
+    orphans = one('SELECT count(*) FROM gtfs_line_resolved r '
+                  'ANTI JOIN gtfs_lines l USING (operator, line)')
+    if orphans:
+        bad.append(f'{orphans:,} gtfs_line_resolved rows name a Line not in gtfs_lines')
+    return bad
 
 
 def alias_fallback(con, previous_db):
@@ -534,14 +576,22 @@ def refresh(staging):
                     f"SET temp_directory='{WORK / 'spill'}'")
         build_staging(con)
         stage('running gtfs/patterns.sql')
-        patterns, kept, kept_share, primary_share = con.execute(
+        patterns, kept, kept_share, primary_share, star_routes = con.execute(
             (HERE / 'patterns.sql').read_text()).fetchone()
         log(f'pattern stats: {patterns:,} distinct patterns, {kept:,} kept; kept patterns cover '
             f'{kept_share:.1%} of trips, primaries alone {primary_share:.1%}')
+        log(f"routes named '*' dropped: {star_routes:,}")
         for t in ['gtfs_route_patterns', 'gtfs_route_stops', 'gtfs_line_localities']:
             log(f'{t}: {count(con, t):,} rows')
         stage('learning gtfs_line_alias from the live feed (never fatal)')
         alias_stage(con)
+        stage('building gtfs_lines and gtfs_line_resolved from the alias table')
+        # Imported here, like build_alias in alias_stage, so a broken build_alias.py
+        # still lets the alias stage fall back. The resolver itself is required, so
+        # a broken file fails the refresh here, before anything is published.
+        from build_alias import build_line_resolved
+        lines, resolved = build_line_resolved(con)
+        log(f'resolver: {lines:,} Lines, {resolved:,} live spellings')
         stage('verifying')
         n = verify(con)
         write_meta(con, n)

@@ -80,7 +80,11 @@ JOIN gtfs_routes r    ON cast(r.route_id AS VARCHAR) = cast(t.route_id AS VARCHA
 JOIN (SELECT cast(agency_id AS VARCHAR) AS agency_id, min(agency_noc) AS agency_noc
       FROM gtfs_agency GROUP BY 1) a ON a.agency_id = cast(r.agency_id AS VARCHAR)
 WHERE nullif(trim(a.agency_noc), '') IS NOT NULL
-  AND nullif(trim(r.route_short_name), '') IS NOT NULL;
+  AND nullif(trim(r.route_short_name), '') IS NOT NULL
+  -- '*' is the marts' operator-wide and global fallback marker, never a Line, so
+  -- a route named '*' must not reach gtfs_lines or gtfs_line_resolved (#150).
+  -- fetch.py logs how many were dropped.
+  AND trim(r.route_short_name) <> '*';
 
 -- Stop ids as dense integers, so the big table below carries 4-byte keys, not strings.
 CREATE OR REPLACE TEMP TABLE _stop_ix AS
@@ -247,7 +251,9 @@ CREATE OR REPLACE TEMP TABLE _pattern_stats AS
 SELECT count(*)                                                         AS distinct_patterns,
        count(*) FILTER (WHERE rn = 1 OR n_trips >= 2)                   AS kept_patterns,
        sum(n_trips) FILTER (WHERE rn = 1 OR n_trips >= 2) / sum(n_trips) AS kept_trip_share,
-       sum(n_trips) FILTER (WHERE rn = 1) / sum(n_trips)                AS primary_trip_share
+       sum(n_trips) FILTER (WHERE rn = 1) / sum(n_trips)                AS primary_trip_share,
+       (SELECT count(*) FROM gtfs_routes
+        WHERE trim(route_short_name) = '*')                             AS star_routes_dropped
 FROM _patterns;
 
 DROP TABLE _live_services;

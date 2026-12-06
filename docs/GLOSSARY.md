@@ -46,6 +46,10 @@ _Avoid_: route
 The label painted on the front of the bus, such as "42". Not unique: dozens of operators run a "2".
 _Avoid_: bus number (collides with the vehicle's own number), service number
 
+**Line alias**:
+The live feed's spelling of a Line (Operator and Line number) where the published timetable spells it differently, taken to name the timetable's Line. Never preferred over a direct match.
+_Avoid_: line mapping, route alias
+
 **Pattern**:
 An ordered sequence of stops that a line follows in the published timetable. Pattern ids are not stable across timetable refreshes.
 _Avoid_: route, route shape

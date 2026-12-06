@@ -700,6 +700,8 @@ With about 1,257 truth buses the sampling error is roughly plus or minus 2.5 poi
 
 **State.** On the real served-database copy the alias table built to 109 rows: 15 learned and 94 rule. With `swi` now rejected the expected figure is 14 learned and 94 rule, 108 rows; that has not been run. The refresh (`gtfs/fetch.py`) was **not** run end to end after these changes and `verify()`'s new learned-row check compiled but has not been executed, so the served database still holds the first build's 631 rows until the next refresh. The failure fallback was exercised on scratch tables (old six-column schema, new schema, no previous database, dead QuestDB) and behaved as described. Nothing reads the table yet.
 
+*Since 2026-12-06 the ontology resolves live Line spellings through this table: see [ADR-0016](0016-the-ontology-resolves-live-line-spellings-through-the-reviewed-alias.md).*
+
 #### (iii) The NCTR rule
 
 **What it is.** A rule in `build_alias.py` (`PREFIX_RULES = {"NCTR": "NT"}`) that, for every NCTR line in `gtfs_route_patterns`, emits an alias from the live label `NT` + line to the GTFS line, marked `source = 'rule'`. It never shadows a real match: no row is emitted if GTFS itself publishes the prefixed label or the alias already exists, and GTFS holds no NCTR line starting `NT`.

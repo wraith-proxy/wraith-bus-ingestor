@@ -541,6 +541,7 @@ def _check_model(model, contracts, res):
         for key in ds.get("primary_key", []):
             if key not in fields:
                 res.fail(name, f"field step: primary_key names undeclared field {key!r}")
+    keys_of = {ds["name"]: ds.get("primary_key", []) for ds in model["datasets"]}
     for relation in model.get("relationships", []):
         for side, keys in (("from", "from_columns"), ("to", "to_columns")):
             ds = relation[side]
@@ -553,6 +554,14 @@ def _check_model(model, contracts, res):
                         relation["name"],
                         f"field step: {keys} names undeclared field {field!r} of {ds}",
                     )
+        # a join onto less than the whole key can match several target rows
+        target = keys_of.get(relation["to"])
+        if target is not None and sorted(relation["to_columns"]) != sorted(target):
+            res.fail(
+                relation["name"],
+                f"join step: to_columns {relation['to_columns']} are not the full "
+                f"primary key {target} of {relation['to']}",
+            )
     for metric in model.get("metrics", []):
         for ds, field in _METRIC_REF_RE.findall(metric["expression"]["sql"]):
             if field not in columns.get(ds, ()):
