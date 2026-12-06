@@ -38,9 +38,16 @@ not the number (BORD to PERY on `B1`, MDCL to DIAM on `66`).
    is keyed (operatorRef, lineId, localityNorm).
 5. **`vehicleWorking` compares live to live** (#149). A Vehicle and its Journey
    share the live spelling, so London, which has no timetable, still matches.
-6. **The checker guards the keys.** Every join must land on the full primary key
-   of its target, so a join on half of Line's key fails. A join column counts as
-   used, so `LineSpelling` needs no mapping of its own.
+6. **The mapping states the live pair as a value.** A Journey, a travel-time
+   model and a punctuality profile each map their live (operatorRef, lineId) as
+   values, and the model and the profile are identified by them. No source maps
+   a link to `Line`. The `LineSpelling` concept is mapped once, from the
+   `LineSpelling` dataset alone, with `spellingOfLine` to `Line`. Line identity
+   is derived through it: the three crossing links each carry a `derived_by`
+   from the live pair through `LineSpelling` to `Line`. The joins of decision 3
+   are its executable form.
+7. **The checker guards the keys.** Every join must land on the full primary key
+   of its target, so a join on half of Line's key fails.
 
 ## Consequences
 

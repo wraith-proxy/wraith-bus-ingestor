@@ -109,13 +109,6 @@ concept_mappings:
     - relationship: lineId
       object_mapping:
         expression: Journey.lineId
-    - relationship: journeyOnLine
-      object_mapping:
-        referent_mappings:
-        - relationship: operatorRef
-          expression: Journey.operatorRef
-        - relationship: lineId
-          expression: Journey.lineId
     - relationship: journeyEndsAt
       object_mapping:
         expression: Journey.destinationRef
@@ -163,6 +156,36 @@ concept_mappings:
       - relationship: stopsInLocality
         object_mapping:
           expression: LineLocality.stopCount
+# Mapped once, from LineSpelling alone. The links that cross from a live spelling
+# to the timetable's Line are derived through it, never mapped (ADR-0016).
+- concept: LineSpelling
+  object_mappings:
+  - referent_mappings:
+    - relationship: liveOperator
+      expression: LineSpelling.liveOperator
+    - relationship: liveLine
+      expression: LineSpelling.liveLine
+  link_mappings:
+  - object_mapping:
+      referent_mappings:
+      - relationship: liveOperator
+        expression: LineSpelling.liveOperator
+      - relationship: liveLine
+        expression: LineSpelling.liveLine
+    children:
+    - relationship: liveOperator
+      object_mapping:
+        expression: LineSpelling.liveOperator
+    - relationship: liveLine
+      object_mapping:
+        expression: LineSpelling.liveLine
+    - relationship: spellingOfLine
+      object_mapping:
+        referent_mappings:
+        - relationship: operatorRef
+          expression: LineSpelling.operatorRef
+        - relationship: lineId
+          expression: LineSpelling.lineId
 - concept: Stop
   object_mappings:
   - referent_mappings:
@@ -280,12 +303,8 @@ concept_mappings:
   - referent_mappings:
     - relationship: operatorRef
       expression: TravelTimeModel.operatorRef
-    - relationship: travelTimeModelForLine
-      referent_mappings:
-      - relationship: operatorRef
-        expression: TravelTimeModel.operatorRef
-      - relationship: lineId
-        expression: TravelTimeModel.lineId
+    - relationship: lineId
+      expression: TravelTimeModel.lineId
     - relationship: direction
       expression: TravelTimeModel.direction
     - relationship: dayType
@@ -297,12 +316,8 @@ concept_mappings:
       referent_mappings:
       - relationship: operatorRef
         expression: TravelTimeModel.operatorRef
-      - relationship: travelTimeModelForLine
-        referent_mappings:
-        - relationship: operatorRef
-          expression: TravelTimeModel.operatorRef
-        - relationship: lineId
-          expression: TravelTimeModel.lineId
+      - relationship: lineId
+        expression: TravelTimeModel.lineId
       - relationship: direction
         expression: TravelTimeModel.direction
       - relationship: dayType
@@ -313,13 +328,9 @@ concept_mappings:
     - relationship: operatorRef
       object_mapping:
         expression: TravelTimeModel.operatorRef
-    - relationship: travelTimeModelForLine
+    - relationship: lineId
       object_mapping:
-        referent_mappings:
-        - relationship: operatorRef
-          expression: TravelTimeModel.operatorRef
-        - relationship: lineId
-          expression: TravelTimeModel.lineId
+        expression: TravelTimeModel.lineId
     - relationship: direction
       object_mapping:
         expression: TravelTimeModel.direction
@@ -349,12 +360,8 @@ concept_mappings:
   - referent_mappings:
     - relationship: operatorRef
       expression: PunctualityProfile.operatorRef
-    - relationship: punctualityProfileForLine
-      referent_mappings:
-      - relationship: operatorRef
-        expression: PunctualityProfile.operatorRef
-      - relationship: lineId
-        expression: PunctualityProfile.lineId
+    - relationship: lineId
+      expression: PunctualityProfile.lineId
     - relationship: direction
       expression: PunctualityProfile.direction
     - relationship: dayType
@@ -366,12 +373,8 @@ concept_mappings:
       referent_mappings:
       - relationship: operatorRef
         expression: PunctualityProfile.operatorRef
-      - relationship: punctualityProfileForLine
-        referent_mappings:
-        - relationship: operatorRef
-          expression: PunctualityProfile.operatorRef
-        - relationship: lineId
-          expression: PunctualityProfile.lineId
+      - relationship: lineId
+        expression: PunctualityProfile.lineId
       - relationship: direction
         expression: PunctualityProfile.direction
       - relationship: dayType
@@ -382,13 +385,9 @@ concept_mappings:
     - relationship: operatorRef
       object_mapping:
         expression: PunctualityProfile.operatorRef
-    - relationship: punctualityProfileForLine
+    - relationship: lineId
       object_mapping:
-        referent_mappings:
-        - relationship: operatorRef
-          expression: PunctualityProfile.operatorRef
-        - relationship: lineId
-          expression: PunctualityProfile.lineId
+        expression: PunctualityProfile.lineId
     - relationship: direction
       object_mapping:
         expression: PunctualityProfile.direction

@@ -344,6 +344,12 @@ ontology:
     roles:
     - concept: Line
     multiplicity: ManyToOne
+    derived_by:
+    - >-
+      Journey.operatorRef == LineSpelling.liveOperator AND
+      Journey.lineId == LineSpelling.liveLine AND
+      LineSpelling.spellingOfLine.operatorRef == Line.operatorRef AND
+      LineSpelling.spellingOfLine.lineId == Line.lineId
     verbalizes: ['{Journey} runs on {Line}']
   - name: journeyEndsAt
     description: The feed's reference for the stop the journey ends at.
@@ -408,6 +414,37 @@ ontology:
     - concept: StopCount
     multiplicity: ManyToOne
     verbalizes: ['{Line} calls in {Locality} at {StopCount} stops']
+- concept: LineSpelling
+  type: EntityType
+  description: >-
+    One live spelling of a Line (Operator and Line number) and the timetable
+    Line it names: every timetable Line spells itself, and each reviewed Line
+    alias adds a spelling. Without it every Line alias stops resolving, all of
+    Nottingham City Transport (NCTR) among them, since the live feed spells
+    NCTR's Line 1 as NT1 (ADR-0016). The links journeyOnLine,
+    travelTimeModelForLine and punctualityProfileForLine are derived through it.
+  identify_by: [liveOperator, liveLine]
+  relationships:
+  - name: liveOperator
+    description: The National Operator Code as the live feed spells it.
+    roles:
+    - concept: OperatorRef
+    multiplicity: ManyToOne
+    verbalizes: ['{LineSpelling} is spelt with operator {OperatorRef}']
+  - name: liveLine
+    description: The Line number as the live feed spells it.
+    roles:
+    - concept: ServiceNumber
+    multiplicity: ManyToOne
+    verbalizes: ['{LineSpelling} is spelt with line {ServiceNumber}']
+  - name: spellingOfLine
+    description: The timetable's Line this live spelling names. A direct match always wins over a Line alias.
+    roles:
+    - concept: Line
+    multiplicity: ManyToOne
+    verbalizes:
+    - '{LineSpelling} spells {Line}'
+    - '{Line} is spelt {LineSpelling}'
 - concept: Stop
   type: EntityType
   description: >-
@@ -544,7 +581,7 @@ ontology:
   description: >-
     A fitted linear regression of remaining seconds on remaining kilometres for
     one temporal grain. The coefficients are the model; there is no artefact.
-  identify_by: [operatorRef, travelTimeModelForLine, direction, dayType, hourBand]
+  identify_by: [operatorRef, lineId, direction, dayType, hourBand]
   relationships:
   - name: operatorRef
     description: The operator the model was fitted for, or '*' on the global row only (ADR-0015).
@@ -552,6 +589,15 @@ ontology:
     - concept: OperatorRef
     multiplicity: ManyToOne
     verbalizes: ['{TravelTimeModel} is fitted for operator {OperatorRef}']
+  - name: lineId
+    description: >-
+      The live spelling of the Line number the model was fitted for, or '*' on
+      an operator-wide or global row. It can differ from the timetable's
+      spelling, so it is not the travelTimeModelForLine link.
+    roles:
+    - concept: ServiceNumber
+    multiplicity: ManyToOne
+    verbalizes: ['{TravelTimeModel} is fitted for line {ServiceNumber}']
   # The old lineHasTravelTimeModel, reversed: declared on the many side.
   - name: travelTimeModelForLine
     description: >-
@@ -563,6 +609,12 @@ ontology:
     roles:
     - concept: Line
     multiplicity: ManyToOne
+    derived_by:
+    - >-
+      TravelTimeModel.operatorRef == LineSpelling.liveOperator AND
+      TravelTimeModel.lineId == LineSpelling.liveLine AND
+      LineSpelling.spellingOfLine.operatorRef == Line.operatorRef AND
+      LineSpelling.spellingOfLine.lineId == Line.lineId
     verbalizes:
     - '{TravelTimeModel} models {Line}'
     - '{Line} is modelled by {TravelTimeModel}'
@@ -622,7 +674,7 @@ ontology:
     Observed lateness at journey end for a line and temporal grain. Proposed
     rather than active: it needs aimed times, which have only been captured
     since 2026-09-12, so it is legitimately empty on a fresh install.
-  identify_by: [operatorRef, punctualityProfileForLine, direction, dayType, hourBand]
+  identify_by: [operatorRef, lineId, direction, dayType, hourBand]
   relationships:
   # A Line is (operator, line): a Line number alone names no Line, so the
   # profile is keyed by Operator too, and there is no pooled '*' operator (#134).
@@ -632,6 +684,15 @@ ontology:
     - concept: OperatorRef
     multiplicity: ManyToOne
     verbalizes: ['{PunctualityProfile} is observed for operator {OperatorRef}']
+  - name: lineId
+    description: >-
+      The live spelling of the Line number the profile summarises. It can
+      differ from the timetable's spelling, so it is not the
+      punctualityProfileForLine link.
+    roles:
+    - concept: ServiceNumber
+    multiplicity: ManyToOne
+    verbalizes: ['{PunctualityProfile} is observed for line {ServiceNumber}']
   # The old lineHasPunctualityProfile, reversed: declared on the many side.
   - name: punctualityProfileForLine
     description: >-
@@ -641,6 +702,12 @@ ontology:
     roles:
     - concept: Line
     multiplicity: ManyToOne
+    derived_by:
+    - >-
+      PunctualityProfile.operatorRef == LineSpelling.liveOperator AND
+      PunctualityProfile.lineId == LineSpelling.liveLine AND
+      LineSpelling.spellingOfLine.operatorRef == Line.operatorRef AND
+      LineSpelling.spellingOfLine.lineId == Line.lineId
     verbalizes:
     - '{PunctualityProfile} profiles {Line}'
     - '{Line} has punctuality {PunctualityProfile}'

@@ -147,7 +147,7 @@ def check(ontology, mapping, model, sidecar, contracts, res, repo=ROOT):
     for entry in mapped["concept_mappings"]:
         binder.concept_mapping(entry)
     _check_complete(binder, mapped, computed, res)
-    _check_unused(binder, semantic, res)
+    _check_unused(binder, res)
     _check_derivations(binder, res)
     _check_columns(binder, res)
     _check_primary_keys(binder, local.get("row_grain", []), res)
@@ -299,19 +299,10 @@ def _check_complete(binder, mapped, computed, res):
                 )
 
 
-def _check_unused(binder, model, res):
-    """Nothing the semantic model declares may sit outside the mapping and the joins.
-
-    A join column counts as used, so a many-to-one lookup dataset is read by joins alone.
-    """
-    joined = {
-        (relation[side], field)
-        for relation in model.get("relationships", [])
-        for side, keys in (("from", "from_columns"), ("to", "to_columns"))
-        for field in relation[keys]
-    }
+def _check_unused(binder, res):
+    """Nothing the semantic model declares may sit outside the mapping."""
     for dataset, fields in binder.columns.items():
-        unread = [field for field in fields if (dataset, field) not in binder.read | joined]
+        unread = [field for field in fields if (dataset, field) not in binder.read]
         if len(unread) == len(fields):
             res.fail(dataset, "completeness: no mapping uses this dataset")
             continue
