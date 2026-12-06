@@ -2,7 +2,7 @@
 
 **Status:** Accepted 2026-12-06
 **Date:** 2026-12-06
-**Related:** issue #143, spec #145, tickets #148, #149, #150, [ADR-0008](0008-published-timetables-vs-inferred-routes.md) (h)(ii) and (h)(iii), [ADR-0013](0013-ontology-moves-to-apache-ossie-with-a-local-sidecar.md), [ADR-0015](0015-eta-fallback-stays-within-the-operator.md), [glossary](../GLOSSARY.md) "Line alias", `contracts/ontology.ossie.yaml`, `contracts/metrics.ossie.yaml`
+**Related:** issue #143, spec #145, tickets #148, #149, #150, [ADR-0008](0008-published-timetables-vs-inferred-routes.md) (h)(ii) and (h)(iii), [ADR-0013](0013-ontology-moves-to-apache-ossie-with-a-local-sidecar.md), [ADR-0015](0015-eta-fallback-stays-within-the-operator.md), [glossary](../GLOSSARY.md) "Line alias", `contracts/ontology.ossie.yaml`, `contracts/mapping.ossie.yaml`, `contracts/metrics.ossie.yaml`, `contracts/ontology_check.py`, `contracts/gtfs-timetable.odcs.yaml`, `gtfs/build_alias.py`, `gtfs/patterns.sql`, `gtfs/fetch.py`
 
 ## Context
 
@@ -15,9 +15,10 @@ Re-keying alone is not enough. The live feed and the published timetable
 sometimes spell the same Line differently. Journeys and the marts carry the
 live spelling; the timetable carries its own. Under a pair key every Line alias
 stops resolving. That includes all of Nottingham City Transport (NCTR): the
-feed's `NT1` is the timetable's `1`, and without the NCTR rule 62 of 62 NCTR
-keys miss the timetable. Four of the 28 reviewed aliases change the Operator,
-not the number (BORD to PERY on `B1`, MDCL to DIAM on `66`).
+feed's `NT1` is the timetable's `1`. Without the NCTR rule, 62 of 62 NCTR
+keys missed the timetable when counted for spec #145 on 2026-12-06. Four of
+the 28 rows of `gtfs/alias_review.csv` (reviewed 2026-09-20) change the
+Operator, not the number (BORD to PERY on `B1`, MDCL to DIAM on `66`).
 
 ## Decision
 
@@ -55,7 +56,8 @@ not the number (BORD to PERY on `B1`, MDCL to DIAM on `66`).
   BORD `B1` reaches PERY `B1`.
 - A live spelling the timetable does not know resolves to no Line. So do rows
   with no Operator (before 2026-09-12), and the operator-wide and global `'*'`
-  rows of `eta_models`, because no live spelling is `'*'`.
+  rows of `eta_models`, because no live spelling is `'*'`: the timetable
+  refresh drops a route named `'*'`.
 - Only rule and reviewed aliases enter Line identity. Unreviewed learned guesses
   never do.
 - ADR-0008 (h)(ii) says nothing reads the alias table yet. That is stale: the
