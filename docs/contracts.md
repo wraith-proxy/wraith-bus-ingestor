@@ -206,7 +206,10 @@ contract files are not opened. It fails when:
   mapping reference that does not name the file it was given;
 - any step of the binding chain does not resolve, including the datasets,
   fields, joins and metrics of the semantic model;
-- a dataset, or a field of one, is used by no mapping;
+- a dataset, or a field of one, is used by no mapping and no join (a lookup
+  dataset such as `LineSpelling` is read by joins alone);
+- a join does not land on the full primary key of its target, so it could
+  match several rows (a join on half of `Line`'s key);
 - an entity has no identifier or objects, an entity or relationship has no
   description, or a relationship is neither mapped, derived nor computed;
 - a value type is not built on a base type, or has a constraint other than

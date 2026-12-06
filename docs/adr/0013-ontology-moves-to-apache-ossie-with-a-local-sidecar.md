@@ -2,7 +2,7 @@
 
 **Status:** Accepted 2026-11-30
 **Date:** 2026-11-30
-**Related:** spec #74, spike #75, tickets #76-#82, [ADR-0011](0011-contract-first-dbt.md), [contracts](../contracts.md), [glossary](../GLOSSARY.md), `contracts/ontology.ossie.yaml`, `contracts/mapping.ossie.yaml`, `contracts/ontology.sidecar.yaml`, `contracts/ontology_check.py`
+**Related:** spec #74, spike #75, tickets #76-#82, [ADR-0011](0011-contract-first-dbt.md), [contracts](../contracts.md), [glossary](../GLOSSARY.md), `contracts/ontology.ossie.yaml`, `contracts/mapping.ossie.yaml`, `contracts/ontology.sidecar.yaml`, `contracts/ontology_check.py`, [ADR-0016](0016-the-ontology-resolves-live-line-spellings-through-the-reviewed-alias.md)
 
 ## Context
 

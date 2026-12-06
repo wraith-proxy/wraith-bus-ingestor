@@ -147,7 +147,7 @@ def check(ontology, mapping, model, sidecar, contracts, res, repo=ROOT):
     for entry in mapped["concept_mappings"]:
         binder.concept_mapping(entry)
     _check_complete(binder, mapped, computed, res)
-    _check_unused(binder, res)
+    _check_unused(binder, semantic, res)
     _check_derivations(binder, res)
     _check_columns(binder, res)
     _check_primary_keys(binder, local.get("row_grain", []), res)
@@ -299,10 +299,19 @@ def _check_complete(binder, mapped, computed, res):
                 )
 
 
-def _check_unused(binder, res):
-    """Nothing the semantic model declares may sit outside the mapping."""
+def _check_unused(binder, model, res):
+    """Nothing the semantic model declares may sit outside the mapping and the joins.
+
+    A join column counts as used, so a many-to-one lookup dataset is read by joins alone.
+    """
+    joined = {
+        (relation[side], field)
+        for relation in model.get("relationships", [])
+        for side, keys in (("from", "from_columns"), ("to", "to_columns"))
+        for field in relation[keys]
+    }
     for dataset, fields in binder.columns.items():
-        unread = [field for field in fields if (dataset, field) not in binder.read]
+        unread = [field for field in fields if (dataset, field) not in binder.read | joined]
         if len(unread) == len(fields):
             res.fail(dataset, "completeness: no mapping uses this dataset")
             continue
@@ -541,6 +550,7 @@ def _check_model(model, contracts, res):
         for key in ds.get("primary_key", []):
             if key not in fields:
                 res.fail(name, f"field step: primary_key names undeclared field {key!r}")
+    keys_of = {ds["name"]: ds.get("primary_key", []) for ds in model["datasets"]}
     for relation in model.get("relationships", []):
         for side, keys in (("from", "from_columns"), ("to", "to_columns")):
             ds = relation[side]
@@ -553,6 +563,14 @@ def _check_model(model, contracts, res):
                         relation["name"],
                         f"field step: {keys} names undeclared field {field!r} of {ds}",
                     )
+        # a join onto less than the whole key can match several target rows
+        target = keys_of.get(relation["to"])
+        if target is not None and sorted(relation["to_columns"]) != sorted(target):
+            res.fail(
+                relation["name"],
+                f"join step: to_columns {relation['to_columns']} are not the full "
+                f"primary key {target} of {relation['to']}",
+            )
     for metric in model.get("metrics", []):
         for ds, field in _METRIC_REF_RE.findall(metric["expression"]["sql"]):
             if field not in columns.get(ds, ()):
