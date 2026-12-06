@@ -270,7 +270,8 @@ def verify(con):
               'gtfs_route_stops', 'gtfs_line_localities']
     n = {t: count(con, t) for t in tables}
     bad = []
-    # gtfs_line_alias may legitimately be empty, but the table must exist: the API joins it.
+    # gtfs_line_alias may legitimately be empty, but the table must exist:
+    # the Line resolver is built from it.
     try:
         n['gtfs_line_alias'] = count(con, 'gtfs_line_alias')
     except duckdb.CatalogException:

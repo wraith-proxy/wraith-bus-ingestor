@@ -60,8 +60,8 @@ Operator, not the number (BORD to PERY on `B1`, MDCL to DIAM on `66`).
   refresh drops a route named `'*'`.
 - Only rule and reviewed aliases enter Line identity. Unreviewed learned guesses
   never do.
-- ADR-0008 (h)(ii) says nothing reads the alias table yet. That is stale: the
-  backend reads it, and now the ontology does too, through the resolver.
+- ADR-0008 (h)(ii) says nothing reads the alias table yet. That is stale: the backend and the ontology both
+  read it, through the resolver.
 
 ## Alternatives considered
 
