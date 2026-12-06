@@ -106,6 +106,9 @@ concept_mappings:
     - relationship: destinationAimedArrival
       object_mapping:
         expression: Journey.destinationAimedArrival
+    - relationship: lineId
+      object_mapping:
+        expression: Journey.lineId
     - relationship: journeyOnLine
       object_mapping:
         expression: Journey.lineId
