@@ -157,3 +157,26 @@ def test_verification_fails_each_broken_invariant(fetch, breakage, complaint):
     con.execute(breakage)
     problems = fetch.verify_lines(con)
     assert any(complaint in p for p in problems), problems
+
+
+def test_a_fallback_refresh_whose_alias_target_left_the_feed_still_verifies(
+    fetch, tmp_path, monkeypatch
+):
+    """Story 20: a degraded alias stage never blocks the refresh.
+
+    The previous DB carries an accepted alias to PERY B1, which the new feed no
+    longer publishes.
+    """
+    previous = tmp_path / "previous.duckdb"
+    with duckdb.connect(str(previous)) as prev:
+        prev.execute(build_alias.DDL)
+        prev.execute(
+            "insert into gtfs_line_alias values ('BORD', 'B1', 'PERY', 'B1', 4, 1.0, 'learned')"
+        )
+    (tmp_path / "alias_review.csv").write_text(REVIEW)
+    monkeypatch.setattr(fetch, "HERE", tmp_path)
+    con = _timetable([p for p in PATTERNS if p[0] != "PERY"])
+    fetch.alias_fallback(con, str(previous))
+    build_alias.build_line_resolved(con)
+    assert _resolve(con, "BORD", "B1") is None
+    assert fetch.verify_lines(con) == []
