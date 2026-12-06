@@ -233,7 +233,7 @@ ontology:
     - >-
       Vehicle.journeyRef == Journey.journeyRef AND
       Vehicle.vehicleOperatedBy.operatorRef == Journey.operatorRef AND
-      Vehicle.lineId == Journey.journeyOnLine.lineId
+      Vehicle.lineId == Journey.lineId
     verbalizes:
     - '{Vehicle} is currently working {Journey}'
     - '{Journey} is worked by {Vehicle}'
@@ -325,6 +325,15 @@ ontology:
     - concept: EpochMillis
     multiplicity: ManyToOne
     verbalizes: ['{Journey} is due to arrive at {EpochMillis}']
+  - name: lineId
+    description: >-
+      The live feed's spelling of the Line number. It can differ from the
+      timetable's spelling, so it is not the journeyOnLine link: join a Vehicle
+      on this, and a Line through journeyOnLine.
+    roles:
+    - concept: ServiceNumber
+    multiplicity: ManyToOne
+    verbalizes: ['{Journey} is logged on line {ServiceNumber}']
   - name: journeyOnLine
     description: The published service number the journey runs on.
     roles:

@@ -773,10 +773,11 @@ def test_real_ontology_holds_the_positions_batch():
         "recordedAt", "lineId", "journeyRef", "delaySeconds", "delaySource", "ragStatus",
         "predictedArrival", "remainingKm",
     }
-    # the foreign keys are links now: no lineId, originRef or destinationRef
+    # the foreign keys are links now: no originRef or destinationRef. lineId stays as
+    # the live spelling of the Line number, beside the journeyOnLine link.
     assert relationships["Journey"] == {
         "operatorRef", "journeyRef", "journeyStartsAt", "originAimedDeparture", "direction",
-        "destinationAimedArrival", "journeyOnLine", "journeyEndsAt", "isCircular",
+        "destinationAimedArrival", "lineId", "journeyOnLine", "journeyEndsAt", "isCircular",
     }
 
 
@@ -1501,7 +1502,7 @@ def test_real_vehicle_working_matches_operator_and_line_and_says_it_is_ambiguous
     assert working["derived_by"] == [
         "Vehicle.journeyRef == Journey.journeyRef AND "
         "Vehicle.vehicleOperatedBy.operatorRef == Journey.operatorRef AND "
-        "Vehicle.lineId == Journey.journeyOnLine.lineId"
+        "Vehicle.lineId == Journey.lineId"
     ]
     for text in (
         working["description"],
@@ -1597,6 +1598,7 @@ EXPRESSIONS = {
         "direction": "Journey.direction",
         "destinationAimedArrival": "Journey.destinationAimedArrival",
         "journeyStartsAt": "Journey.originRef",
+        "lineId": "Journey.lineId",
         "journeyOnLine": "Journey.lineId",
         "journeyEndsAt": "Journey.destinationRef",
     },
@@ -1668,7 +1670,7 @@ MULTIPLICITIES = {
         ),
         "Journey": (
             "operatorRef journeyRef journeyStartsAt originAimedDeparture direction "
-            "destinationAimedArrival journeyOnLine journeyEndsAt isCircular"
+            "destinationAimedArrival lineId journeyOnLine journeyEndsAt isCircular"
         ),
         "Line": "stopsInLocality",
         "Stop": "stopName localityName latitude longitude",
