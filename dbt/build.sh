@@ -256,8 +256,12 @@ PYEOF
 # even with SKIP_EXTRACT=1 and no live feed. `set -e` means a real failure
 # here stops the script before the mv below -- the previous good marts keep
 # serving rather than being replaced with something that broke a contract.
+# 30 min, not validate.py's default 5: at 03:00 the feed is in its overnight
+# trough, and on 2026-12-23 a healthy ingestor landed 759 rows in 5 min against
+# positions_ingest_is_live's 1000. Cost: an ingestor dead for under ~30 min can
+# pass this gate.
 echo "==> validating contracts against the candidate marts"
-(cd .. && "$UV" run python3 contracts/validate.py --marts "dbt/$STAGED" \
+(cd .. && "$UV" run python3 contracts/validate.py --marts "dbt/$STAGED" --questdb-window 30 \
     --contract contracts/bus-positions.odcs.yaml --contract contracts/bus-marts.odcs.yaml)
 
 # Atomic within a filesystem: readers never see a partial file. The old .wal
